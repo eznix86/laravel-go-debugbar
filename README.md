@@ -1,0 +1,163 @@
+# Debugbar for Laravel for Go
+
+[![Go Reference](https://pkg.go.dev/badge/github.com/eznix86/laravel-go-debugbar.svg)](https://pkg.go.dev/github.com/eznix86/laravel-go-debugbar)
+
+![The Timeline tab, with cache, HTTP and view bars nested under the request](docs/timeline.png)
+
+A debug bar for Laravel for Go. It shows what each request and command did, right in your browser.
+
+![The debug bar open on the Queries tab, over the Laravel welcome page](docs/screenshot.png)
+
+It is a port of [laravel-rust-debugbar](https://github.com/eznix86/laravel-rust-debugbar), with the same bar and the same settings.
+
+## Installation
+
+Add the module. It needs Laravel for Go v0.2.0 or later:
+
+```shell
+go get github.com/eznix86/laravel-go-debugbar@v0.1.0
+```
+
+List the package in `bootstrap/app.go`:
+
+```go
+import debugbar "github.com/eznix86/laravel-go-debugbar"
+
+func Options() laravel.Options {
+	return laravel.Options{
+		Packages: []laravel.Package{debugbar.New()},
+		// ...
+	}
+}
+```
+
+The bar shows when `APP_DEBUG=true` and `APP_ENV` is not `production` or `testing`. Its history can only be read from local and private addresses unless you change `DEBUGBAR_OPEN_STORAGE`. Never turn it on in production.
+
+## Settings
+
+### General
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `DEBUGBAR_ENABLED` | unset | Turns the bar on or off, whatever the environment. |
+| `DEBUGBAR_FORCE_ALLOW_ENABLE` | `false` | Sets the bar up but leaves it off, so a request can turn it on with `debugbar.Enable(r)`. |
+| `DEBUGBAR_INJECT` | `true` | Adds the bar to HTML pages. When `false`, requests are still recorded. |
+| `DEBUGBAR_ROUTE_PREFIX` | `_debugbar` | The path prefix of the bar's endpoints. |
+| `DEBUGBAR_ROUTE_DOMAIN` | unset | Serves the bar's endpoints on this domain only. |
+| `DEBUGBAR_EXCEPT` | empty | Paths that are never recorded, separated by commas. `*` matches anything, as in `/horizon*`. |
+| `DEBUGBAR_EDITOR` | `vscode` | The editor that file links open: `vscode`, `cursor`, `phpstorm`, `zed`, `sublime` or `none`. |
+| `DEBUGBAR_REMOTE_SITES_PATH`, `DEBUGBAR_LOCAL_SITES_PATH` | unset | Maps the application's path in a container or VM to the path on your machine, for editor links. |
+| `DEBUGBAR_SERVER_TIMING` | `false` | Adds a `Server-Timing` header with the request and database time. |
+| `DEBUGBAR_CLOCKWORK` | `false` | Adds Clockwork headers and serves `/__clockwork/{id}` for the Clockwork browser extension. |
+
+### What is collected
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `DEBUGBAR_DISABLED_COLLECTORS` | empty | Collectors to leave out, separated by commas: `queries`, `messages`, `timeline`, `headers`, `cookies`, `session`, `user`, `body`, `environment`, `memory`, `route`, `inertia`, `cache`, `mail`, `views`, `http`, `exceptions`. |
+| `DEBUGBAR_COLLECT_HEADERS` | `true` | Records request and response headers. |
+| `DEBUGBAR_COLLECT_BODY` | `true` | Records JSON and form request bodies up to 64 KB. |
+| `DEBUGBAR_COLLECT_INERTIA_PROPS` | `true` | Records the props of Inertia pages. |
+| `DEBUGBAR_COLLECT_SESSION` | `false` | Records the session data. |
+| `DEBUGBAR_COLLECT_USER` | `false` | Records the signed-in user's ID, or that the visitor is a guest. |
+| `DEBUGBAR_COLLECT_CONFIG` | `false` | Lets the bar show the configuration, with secrets masked. |
+| `DEBUGBAR_LOG_TAIL` | `false` | Lets the bar show the end of the newest daily log file. |
+| `DEBUGBAR_LOG_TAIL_LINES` | `124` | How many log lines it shows. |
+| `DEBUGBAR_MASKED` | empty | More header, cookie, body and session names to mask, separated by commas. Passwords, tokens, cookies and CSRF headers are always masked. |
+| `DEBUGBAR_VIEW_EXCLUDE` | empty | View names to leave out, by prefix. |
+
+### Queries
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `DEBUGBAR_SLOW_QUERY_MS` | `100` | Queries at or above this time are marked slow. |
+| `DEBUGBAR_ONLY_SLOW_QUERIES` | `false` | Keeps only the slow queries. |
+| `DEBUGBAR_BACKTRACE` | `false` | Keeps several application lines that led to each query. |
+| `DEBUGBAR_BACKTRACE_FRAMES` | `5` | How many application lines it keeps per query. |
+| `DEBUGBAR_BACKTRACE_EXCLUDE` | empty | Paths to skip in backtraces, by prefix. |
+| `DEBUGBAR_QUERY_EXCLUDE_PATHS` | empty | Queries from these paths are counted but not listed. |
+| `DEBUGBAR_QUERY_SOFT_LIMIT` | `100` | After this many queries, later ones have no backtrace. |
+| `DEBUGBAR_QUERY_HARD_LIMIT` | `500` | After this many queries, later ones are only counted. |
+| `DEBUGBAR_EXPLAIN` | `true` | Lets the bar run `EXPLAIN` on a `SELECT`, on PostgreSQL, MySQL, MariaDB and SQLite. On MySQL and MariaDB, each placeholder is replaced by `1`, and the plan says so. |
+| `DEBUGBAR_TIMELINE_QUERIES` | `false` | Shows each query as a bar in the timeline. |
+| `DEBUGBAR_SHOW_QUERY_RESULT` | `false` | Lets the bar run a `SELECT` without placeholders again and show its first 100 rows. |
+
+### Storage
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `DEBUGBAR_STORAGE` | `file` | Where records are kept: `file`, `memory` or `database`. File and database storage keep records across restarts and let commands add theirs. `database` adds a migration for the `debugbar_records` table, so run `laravel migrate` after you turn it on. |
+| `DEBUGBAR_STORAGE_PATH` | `storage/debugbar` | The folder for file storage. |
+| `DEBUGBAR_HISTORY` | `50` | How many records are kept. Older ones are deleted. |
+| `DEBUGBAR_HISTORY_HOURS` | `24` | Records older than this are deleted. `0` keeps them until the count limit removes them. |
+| `DEBUGBAR_OPEN_STORAGE` | unset | Who may read the history. Unset allows only local and private addresses, `true` allows everyone, and `false` turns the history list off. |
+
+### In code
+
+`debugbar.New` takes functions that change the settings after they are read from the environment. Use them for what an environment variable cannot hold:
+
+```go
+debugbar.New(func(cfg *debugbar.Config) {
+	cfg.Storage = myStorage                                // any debugbar.Storage
+	cfg.RouteMiddleware = []web.Middleware{RequireAdmin{}} // runs on the bar's endpoints
+	cfg.Collectors = []debugbar.Collector{SlowRequests{}}  // tabs of your own
+})
+```
+
+## Console
+
+```shell
+laravel debugbar:find --uri "/users/*" --kind request
+laravel debugbar:find --issues
+laravel debugbar:get latest
+laravel debugbar:queries latest --explain
+laravel debugbar:clear
+```
+
+Each command takes `--json` for machine-readable output, except `debugbar:clear`.
+
+## In your code
+
+Every line you log with `slog.InfoContext(r, ...)` during a request shows in the Messages tab with its file and line. The package also has these helpers. Each takes the request, or the `ctx` your code receives:
+
+```go
+debugbar.Dump(r, order)
+debugbar.Message(r, "billing", "Invoice sent")
+debugbar.AddError(r, err)
+
+report, err := debugbar.Measure(r, "monthly report", buildReport)
+rows, err := debugbar.Measure(r, "import", importUsers, "file", "users.csv")
+
+debugbar.StartMeasure(r, "render")
+debugbar.StopMeasure(r, "render")
+
+debugbar.Collect(r, "payments", payment)
+debugbar.Disable(r)
+```
+
+A custom collector adds its own tab to every record:
+
+```go
+type SlowRequests struct{}
+
+func (SlowRequests) Name() string { return "slow requests" }
+
+func (SlowRequests) Collect(rec *debugbar.Record) (any, bool) {
+	return map[string]float64{"ms": rec.DurationMS}, rec.DurationMS > 500
+}
+```
+
+## Limits
+
+- Query values show as placeholders, such as `$1`. Laravel for Go never logs bound values, and the query listener that has the connection name is an application option, not a package one. Each query shows as on the `default` connection.
+- Commands are recorded from the process's arguments, so `laravel users:import` is recorded but a command called from code inside another one is part of the caller's record.
+- Queued jobs show their name, duration and outcome, but not their queries or log lines. A package cannot tell which job a log line belongs to yet.
+- The Views tab shows the view a handler rendered with `web.View`, with its data. For an Inertia page, it shows the default root view `app`.
+- Memory is the process's peak, not the request's own use.
+- There is no Redis tab. Laravel for Go does not log Redis commands.
+
+[FEATURES.md](FEATURES.md) lists every feature of the Rust package and its state here.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

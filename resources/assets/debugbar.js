@@ -1,0 +1,1505 @@
+(() => {
+    const storageKey = 'laravel-debugbar';
+    const boot = window.__debugbar ?? {};
+    const prefix = String(boot.prefix ?? '/_debugbar').replace(/\/$/, '');
+    const endpoint = `${prefix}/requests/`;
+    const stacked = new Set(Array.isArray(boot.stacked) ? boot.stacked : []);
+    const views = ['minimized', 'collapsed', 'open'];
+    const themes = ['system', 'light', 'dark'];
+    const docks = ['bottom', 'left', 'right'];
+    const editors = { vscode: 'VS Code', cursor: 'Cursor', phpstorm: 'PhpStorm', zed: 'Zed', sublime: 'Sublime Text', none: 'None' };
+    const levels = ['ERROR', 'WARN', 'INFO', 'DEBUG', 'TRACE'];
+    const minHeight = 120;
+    const minWidth = 280;
+    const activityTabs = { cache: 'Cache', redis: 'Redis', mail: 'Mail', views: 'Views', http: 'HTTP' };
+    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)');
+    const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
+
+    const svg = (body, size = 14) =>
+        `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+
+    const icons = {
+        logo: '<svg width="16" height="16" viewBox="-0.316 -0.316 29.632 29.776" fill="none" aria-hidden="true"><path d="M22.9 16.1275L28.5 13.0164V6.7942L22.9 3.68309L17.3 6.7942V13.0164M28.5 6.7942L22.9 9.90531M17.3 6.7942L22.9 9.90531M17.3 13.0164L22.9 16.1275M17.3 13.0164L6.1 19.2386M11.7 16.1275V3.68309L6.1 0.571979L0.5 3.68309V22.3498L11.7 28.572L22.9 22.3498V16.1275M22.9 16.1275V9.90531M22.9 16.1275L11.7 22.3498M6.1 6.7942V19.2386L11.7 22.3498M0.5 3.68309L6.1 6.7942M11.7 28.572V22.3498M6.1 6.7942L11.7 3.68309" stroke="currentColor" stroke-width="1.8975"/></svg>',
+        system: svg('<rect x="3" y="4" width="18" height="12" rx="1"/><path d="M8 20h8M12 16v4"/>', 13),
+        light: svg(
+            '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>',
+            13,
+        ),
+        dark: svg('<path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/>', 13),
+        up: svg('<path d="m6 15 6-6 6 6"/>'),
+        down: svg('<path d="m6 9 6 6 6-6"/>'),
+        left: svg('<path d="m15 6-6 6 6 6"/>'),
+        right: svg('<path d="m9 6 6 6-6 6"/>'),
+        minimize: svg('<path d="M5 19h14"/>'),
+        expand: svg('<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6"/>', 13),
+        shrink: svg('<path d="M20 10h-6V4M4 14h6v6M14 10l6-6M10 14l-6 6"/>', 13),
+        check: svg('<path d="m5 12 5 5 9-10"/>', 12),
+        chevrons: svg('<path d="m7 9 5-5 5 5M7 15l5 5 5-5"/>', 12),
+        settings: svg(
+            '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
+            13,
+        ),
+        'dock-bottom': svg('<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 14h18"/>', 13),
+        'dock-left': svg('<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M9 4v16"/>', 13),
+        'dock-right': svg('<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M15 4v16"/>', 13),
+    };
+
+    const state = {
+        view: views.includes(saved.view) ? saved.view : saved.open ? 'open' : 'collapsed',
+        tab: saved.tab ?? 'request',
+        height: saved.height ?? 300,
+        theme: themes.includes(saved.theme) ? saved.theme : 'system',
+        icon: {
+            bottom: saved.icon?.bottom === 'left' || saved.side === 'left' ? 'left' : 'right',
+            left: saved.icon?.left === 'top' ? 'top' : 'bottom',
+            right: saved.icon?.right === 'top' ? 'top' : 'bottom',
+        },
+        dock: docks.includes(saved.dock) ? saved.dock : 'bottom',
+        width: saved.width ?? 440,
+        editor: saved.editor in editors ? saved.editor : null,
+        hideEmpty: saved.hideEmpty === true,
+        fullscreen: saved.fullscreen === true,
+        autoShow: saved.autoShow !== false,
+        poll: saved.poll === true,
+        sortQueries: saved.sortQueries === 'duration' ? 'duration' : 'time',
+        formatSql: saved.formatSql === true,
+        onlyDuplicates: false,
+        connection: '',
+        menuQuery: '',
+        history: { items: [], loading: false, error: null, offset: 0, more: false, method: '', ip: '', here: false, confirmClear: false },
+        compact: false,
+        compactAt: 0,
+        longMessages: new Set(),
+        collapsed: new Set(),
+        results: new Map(),
+        forgotten: new Map(),
+        logs: null,
+        config: null,
+        settings: false,
+        filter: { q: '', level: '' },
+        explains: new Map(),
+        expanded: new Set(['props']),
+        records: new Map(),
+        order: [],
+        selected: null,
+        menu: false,
+        active: null,
+    };
+
+    const save = () =>
+        localStorage.setItem(
+            storageKey,
+            JSON.stringify({
+                view: state.view,
+                tab: state.tab,
+                height: state.height,
+                theme: state.theme,
+                icon: state.icon,
+                dock: state.dock,
+                width: state.width,
+                editor: state.editor,
+                hideEmpty: state.hideEmpty,
+                fullscreen: state.fullscreen,
+                autoShow: state.autoShow,
+                poll: state.poll,
+                sortQueries: state.sortQueries,
+                formatSql: state.formatSql,
+            }),
+        );
+
+    function resetSettings() {
+        localStorage.removeItem(storageKey);
+        Object.assign(state, {
+            tab: 'request',
+            height: 300,
+            theme: 'system',
+            icon: { bottom: 'right', left: 'bottom', right: 'bottom' },
+            dock: 'bottom',
+            width: 440,
+            editor: null,
+            hideEmpty: false,
+            fullscreen: false,
+            autoShow: true,
+            poll: false,
+            sortQueries: 'time',
+            formatSql: false,
+        });
+        save();
+    }
+
+    const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+
+    const megabytes = (bytes) => `${(bytes / 1048576).toFixed(bytes < 10485760 ? 1 : 0)} MB`;
+
+    const ms = (value) => (value >= 1000 ? `${(value / 1000).toFixed(2)}s` : `${value.toFixed(value < 10 ? 2 : 0)}ms`);
+
+    const statusClass = (status) => (status >= 500 ? 'is-error' : status >= 400 ? 'is-warning' : 'is-ok');
+
+    const isRequest = (item) => !item.kind || item.kind === 'request';
+
+    const statusOf = (item) => (isRequest(item) ? statusClass(item.status) : item.status === 0 ? 'is-ok' : 'is-error');
+
+    const clock = (timeMs) => (timeMs ? new Date(timeMs).toLocaleTimeString([], { hour12: false }) : '');
+
+
+    const activity = (record, kind) => (record.activity ?? []).filter((entry) => entry.kind === kind);
+
+    const editor = () => state.editor ?? (boot.editor in editors ? boot.editor : 'vscode');
+
+    function editorUrl(path, line) {
+        const file = path.startsWith('/') ? path : `${String(boot.root ?? '').replace(/\/$/, '')}/${path}`;
+        const encoded = encodeURI(file);
+        switch (editor()) {
+            case 'vscode':
+                return `vscode://file${encoded}:${line}`;
+            case 'cursor':
+                return `cursor://file${encoded}:${line}`;
+            case 'zed':
+                return `zed://file${encoded}:${line}`;
+            case 'phpstorm':
+                return `phpstorm://open?file=${encodeURIComponent(file)}&line=${line}`;
+            case 'sublime':
+                return `subl://open?url=${encodeURIComponent(`file://${file}`)}&line=${line}`;
+            default:
+                return null;
+        }
+    }
+
+    function fullPath(path, inApp) {
+        return inApp && !path.startsWith('/') && boot.root ? `${String(boot.root).replace(/\/$/, '')}/${path}` : path;
+    }
+
+    function source(location) {
+        const match = /^(.+?)(?::(\d+))?$/.exec(location ?? '');
+        if (!match) return `<span>${escape(location)}</span>`;
+        match[2] ??= '1';
+        const inApp = match[1].startsWith('/') || !/^[^/]+\/src\//.test(match[1]);
+        const url = inApp && (match[1].startsWith('/') || boot.root) ? editorUrl(match[1], match[2]) : null;
+        const path = `${fullPath(match[1], inApp)}:${match[2]}`;
+        return url
+            ? `<a class="dbb-link" href="${escape(url)}" data-copy="${escape(path)}" title="Open in ${escape(editors[editor()])}. Alt+click to copy the path.">${escape(location)}</a>`
+            : `<button class="dbb-path" data-copy="${escape(path)}" title="Copy the path">${escape(location)}</button>`;
+    }
+
+    async function copyText(text, element) {
+        await navigator.clipboard.writeText(text);
+        element.dataset.copied = 'true';
+        setTimeout(() => element.isConnected && delete element.dataset.copied, 1200);
+    }
+
+    const tabsFor = (record) => {
+        const counts = { request: null };
+        const exceptions = record ? activity(record, 'exceptions').length : 0;
+        if (exceptions) counts.exceptions = exceptions;
+        counts.queries = record?.queries.length;
+        counts.messages = record?.messages.length;
+        counts.timeline = record ? timelineItems(record).length : 0;
+        if (record?.inertia_props) counts.inertia = null;
+        for (const collector of record?.custom ?? []) counts[`custom:${collector.name}`] = collector.entries.length;
+        if (record?.session) counts.session = null;
+        if (state.logs) counts.logs = state.logs.lines.length;
+        if (state.config) counts.config = null;
+        for (const kind of Object.keys(activityTabs)) {
+            const count = record ? activity(record, kind).length : 0;
+            if (count) counts[kind] = count;
+        }
+        if (state.hideEmpty && record) {
+            for (const tab of ['queries', 'messages']) if (!counts[tab]) delete counts[tab];
+        }
+        return counts;
+    };
+
+    const baseTabLabels = { exceptions: 'Exceptions', inertia: 'Inertia', session: 'Session', logs: 'Logs', config: 'Config', ...activityTabs };
+    const tabLabels = new Proxy(baseTabLabels, {
+        get: (labels, tab) => labels[tab] ?? (String(tab).startsWith('custom:') ? String(tab).slice(7) : undefined),
+    });
+    const tabShort = {
+        request: 'Req',
+        exceptions: 'Err',
+        queries: 'SQL',
+        messages: 'Log',
+        timeline: 'Time',
+        inertia: 'Props',
+        cache: 'Cache',
+        redis: 'Redis',
+        mail: 'Mail',
+        views: 'View',
+        http: 'HTTP',
+        session: 'Sess',
+        logs: 'Logs',
+        config: 'Conf',
+    };
+
+    const root = document.createElement('div');
+    root.id = 'laravel-debugbar';
+    document.body.appendChild(root);
+
+    const originalFetch = window.fetch.bind(window);
+
+    async function track(id, force = false) {
+        if (!id || state.records.has(id)) return;
+        state.records.set(id, null);
+        state.order.push(id);
+        state.order.sort((a, b) => a - b);
+        if (state.selected === null || state.autoShow || force) state.selected = id;
+        render();
+
+        const response = await originalFetch(endpoint + id, { headers: { Accept: 'application/json' } });
+        if (response.ok) state.records.set(id, await response.json());
+        else state.records.set(id, { missing: response.status });
+        render();
+    }
+
+    window.fetch = async (...args) => {
+        const response = await originalFetch(...args);
+        track(Number(response.headers.get('x-debugbar-id')));
+        return response;
+    };
+
+    const originalOpen = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function (...args) {
+        this.addEventListener('load', () => track(Number(this.getResponseHeader('x-debugbar-id'))));
+        return originalOpen.apply(this, args);
+    };
+
+    const corner = () =>
+        state.dock === 'bottom' ? `bottom-${state.icon.bottom}` : `${state.icon[state.dock]}-${state.dock}`;
+
+    function reserveSpace() {
+        const covered = state.view === 'minimized' || (state.view === 'open' && state.fullscreen);
+        const size = covered ? 0 : state.dock === 'bottom' ? root.offsetHeight : root.offsetWidth;
+        for (const edge of docks) {
+            document.body.style[`padding${edge[0].toUpperCase() + edge.slice(1)}`] = edge === state.dock && size ? `${size}px` : '';
+        }
+    }
+
+    function render() {
+        const focused = root.contains(document.activeElement) ? document.activeElement.dataset.focusKey : null;
+        const caret = focused ? document.activeElement.selectionStart : null;
+        draw();
+        const again = focused && root.querySelector(`[data-focus-key="${focused}"]`);
+        if (again) {
+            again.focus({ preventScroll: true });
+            if (caret !== null) again.setSelectionRange(caret, caret);
+            root.querySelector('.dbb-option.is-active')?.scrollIntoView({ block: 'nearest' });
+        } else if (state.menu) focusMenu();
+        placeMenu();
+        reserveSpace();
+        markOverflow();
+    }
+
+    function markOverflow() {
+        const strip = root.querySelector('.dbb-tabstrip');
+        if (!strip) return;
+        if (state.dock === 'bottom' && !state.compact && strip.scrollWidth > strip.clientWidth + 1) {
+            state.compact = true;
+            state.compactAt = window.innerWidth;
+            return render();
+        }
+        if (state.compact && window.innerWidth > state.compactAt + 60) {
+            state.compact = false;
+            return render();
+        }
+        const active = strip.querySelector('.is-active');
+        if (active && !strip.dataset.placed) {
+            strip.scrollLeft = Math.max(0, active.offsetLeft + active.offsetWidth - strip.clientWidth + 32);
+            strip.dataset.placed = 'true';
+        }
+        const hidden = strip.scrollWidth - strip.clientWidth;
+        strip.classList.toggle('is-clipped-end', strip.scrollLeft < hidden - 1);
+        strip.classList.toggle('is-clipped-start', strip.scrollLeft > 1);
+    }
+
+    function draw() {
+        const stored = state.records.get(state.selected);
+        const record = stored && !stored.missing ? stored : null;
+        const counts = tabsFor(record);
+        const activeTab = state.tab in counts ? state.tab : 'request';
+        const open = state.view === 'open';
+
+        root.className = [
+            `is-${state.view}`,
+            `is-${corner()}`,
+            `is-dock-${state.dock}`,
+            state.compact && state.dock === 'bottom' ? 'is-compact' : '',
+            state.view === 'open' && state.fullscreen ? 'is-fullscreen' : '',
+        ].join(' ');
+        root.dataset.mode = state.theme === 'system' ? (prefersDark.matches ? 'dark' : 'light') : state.theme;
+        root.style.width = state.dock !== 'bottom' && open && !state.fullscreen ? `${clampWidth(state.width)}px` : '';
+
+        if (state.view === 'minimized') {
+            root.innerHTML = badge(record);
+            return;
+        }
+
+        const brand = `<button class="dbb-brand" data-view="${open ? 'collapsed' : 'open'}" aria-label="Toggle debugbar" title="Laravel Debugbar">${icons.logo}</button>`;
+        const tabs = Object.entries(counts)
+            .map(
+                ([tab, count]) => `<button class="dbb-tab ${open && !state.settings && activeTab === tab ? 'is-active' : ''} ${tab === 'exceptions' ? 'is-alert' : ''}" data-tab="${tab}">
+                    <span class="dbb-tab-long">${tabLabels[tab] ?? tab}</span><span class="dbb-tab-short" aria-hidden="true">${tabShort[tab] ?? tabLabels[tab] ?? tab}</span>${count ? `<span class="dbb-badge">${count}</span>` : ''}
+                </button>`,
+            )
+            .join('');
+        const minimize = `<button class="dbb-icon" data-view="minimized" aria-label="Minimize debugbar" title="Minimize">${icons.minimize}</button>`;
+
+        if (state.dock !== 'bottom' && !open) {
+            root.innerHTML = `
+                <div class="dbb-rail">
+                    ${brand}
+                    ${tabs}
+                    <div class="dbb-spacer"></div>
+                    ${record ? `<span class="dbb-status ${statusOf(record)}" title="${escape(`${record.method} ${record.uri} / ${ms(record.duration_ms)}`)}">${record.status}</span>` : ''}
+                    ${minimize}
+                </div>`;
+            return;
+        }
+
+        const collapseIcon = state.dock === 'bottom' ? (open ? icons.down : icons.up) : icons[state.dock];
+        const select = picker(record);
+        const controls = `
+            <button class="dbb-icon" data-action="settings" aria-pressed="${open && state.settings}" aria-label="Settings" title="Settings">${icons.settings}</button>
+            <button class="dbb-icon" data-action="fullscreen" aria-pressed="${open && state.fullscreen}" aria-label="${state.fullscreen ? 'Exit full screen' : 'Full screen'}" title="${state.fullscreen ? 'Exit full screen' : 'Full screen'}">${state.fullscreen && open ? icons.shrink : icons.expand}</button>
+            ${minimize}
+            <button class="dbb-icon" data-view="${open ? 'collapsed' : 'open'}" aria-label="${open ? 'Collapse' : 'Expand'} debugbar">${collapseIcon}</button>`;
+        const content = state.settings ? settings() : record ? panel(record, activeTab) : `<p class="dbb-empty">${missingText(stored)}</p>`;
+        const body = open
+            ? `<div class="dbb-body" ${state.dock === 'bottom' && !state.fullscreen ? `style="height:${clampHeight(state.height)}px"` : ''}>${content}<div class="dbb-tip" role="tooltip" hidden></div></div>`
+            : '';
+        const resize = open ? '<div class="dbb-resize" data-resize aria-hidden="true"></div>' : '';
+
+        root.innerHTML =
+            state.dock === 'bottom'
+                ? `${resize}
+                    <div class="dbb-header">
+                        ${brand}<div class="dbb-tabstrip">${tabs}</div>
+                        <div class="dbb-spacer"></div>
+                        ${select}${controls}
+                    </div>
+                    ${body}`
+                : `${resize}
+                    <div class="dbb-header">
+                        ${brand}
+                        <div class="dbb-spacer"></div>
+                        ${controls}
+                    </div>
+                    <div class="dbb-select-row">${select}</div>
+                    <div class="dbb-tabs dbb-tabstrip">${tabs}</div>
+                    ${body}`;
+    }
+
+    function group(label, values, current, key, icon) {
+        return `<div class="dbb-group" role="group" aria-label="${label}">${values
+            .map(
+                (value) =>
+                    `<button class="dbb-icon" data-${key}="${value}" aria-pressed="${current === value}" aria-label="${value} ${key}" title="${label}: ${value}">${icon(value)}</button>`,
+            )
+            .join('')}</div>`;
+    }
+
+    function badge(record) {
+        const title = record ? `${record.status} ${record.method} ${record.uri} / ${ms(record.duration_ms)}` : 'Laravel Debugbar';
+        return `<button class="dbb-minimized" data-status="${record ? statusOf(record) : ''}" data-view="open" data-drag aria-label="Show debugbar" title="${escape(title)}">${icons.logo}</button>`;
+    }
+
+    function summary(record) {
+        return `<span class="dbb-status ${statusOf(record)}">${record.status}</span>
+            <span>${escape(record.method)}</span>
+            <span class="dbb-meta-uri" title="${escape(record.uri)}">${escape(record.uri)}</span>
+            ${record.route && record.route !== record.uri ? `<span class="dbb-route" title="Route">${escape(record.route)}</span>` : ''}
+            <span class="dbb-dot">/</span>
+            <span class="dbb-meta-time">${ms(record.duration_ms)}</span>
+            ${record.memory_peak_bytes ? `<span class="dbb-meta-memory" title="Peak memory"><span class="dbb-dot">/</span> ${megabytes(record.memory_peak_bytes)}</span>` : ''}`;
+    }
+
+    function picker(record) {
+        const ids = [...state.order].reverse();
+        const label = record ? `Request ${record.method} ${record.uri}, ${record.status}` : 'Request';
+        return `<div class="dbb-picker">
+            <button class="dbb-picker-trigger" data-action="picker" aria-haspopup="listbox" aria-expanded="${state.menu}" aria-label="${escape(label)}">
+                <span class="dbb-meta">${record ? summary(record) : '<span>Loading…</span>'}</span>
+                ${ids.length > 1 ? `<span class="dbb-count">${ids.length}</span>` : ''}
+                ${icons.chevrons}
+            </button>
+            ${state.menu ? menu() : ''}
+        </div>`;
+    }
+
+    let historyToken = 0;
+
+    function historyParams(offset) {
+        const { method, ip, here } = state.history;
+        const params = new URLSearchParams({ limit: '50', offset: String(offset) });
+        if (method === 'CLI') params.set('kind', 'command');
+        else if (method === 'JOB') params.set('kind', 'job');
+        else if (method) params.set('method', method);
+        const q = state.menuQuery.trim();
+        if (here) params.set('uri', location.pathname);
+        else if (q) params.set('uri', `*${q}*`);
+        if (ip.trim()) params.set('ip', ip.trim());
+        return params;
+    }
+
+    async function fetchHistory(append = false) {
+        const token = ++historyToken;
+        const offset = append ? state.history.items.length : 0;
+        state.history.loading = true;
+        if (!append) state.history.error = null;
+        render();
+        const response = await originalFetch(`${endpoint.replace(/\/$/, '')}?${historyParams(offset)}`, {
+            headers: { Accept: 'application/json' },
+        }).catch(() => null);
+        if (token !== historyToken) return;
+        state.history.loading = false;
+        if (response?.status === 403) state.history.error = 'forbidden';
+        else if (!response?.ok) state.history.error = 'failed';
+        else {
+            const items = await response.json();
+            state.history.items = append ? [...state.history.items, ...items] : items;
+            state.history.more = items.length === 50;
+            if (!menuIds().includes(state.active)) state.active = menuIds()[0] ?? null;
+        }
+        render();
+    }
+
+    let historyTimer = null;
+
+    function refetchHistory() {
+        clearTimeout(historyTimer);
+        historyTimer = setTimeout(() => fetchHistory(false), 200);
+    }
+
+    function localSummaries() {
+        return [...state.order]
+            .reverse()
+            .map((id) => {
+                const item = state.records.get(id);
+                return item && !item.missing
+                    ? { ...item, id, queries: item.queries.length, exceptions: activity(item, 'exceptions').length }
+                    : { id, loading: true };
+            });
+    }
+
+    function historyItems() {
+        if (state.history.error === 'failed' || (!state.history.items.length && state.history.loading)) {
+            const q = state.menuQuery.trim().toLowerCase();
+            return localSummaries().filter((item) => !q || `${item.method} ${item.uri}`.toLowerCase().includes(q));
+        }
+        return state.history.error ? [] : state.history.items;
+    }
+
+    function menuIds() {
+        return historyItems().map((item) => item.id);
+    }
+
+    function requestBadges(item) {
+        return [
+            item.exceptions ? `<span class="dbb-pill is-error" title="Exceptions">${item.exceptions} err</span>` : '',
+            item.queries ? `<span class="dbb-pill" title="Queries">${item.queries} sql</span>` : '',
+        ].join('');
+    }
+
+    function historyRow(item) {
+        const classes = ['dbb-option', item.id === state.active ? 'is-active' : ''].join(' ');
+        const title = [`#${item.id}`, item.method, item.uri, item.ip ? `from ${item.ip}` : '', item.time_ms ? new Date(item.time_ms).toLocaleString() : '']
+            .filter(Boolean)
+            .join(' ');
+        return `<div class="${classes}" role="option" id="dbb-request-${item.id}" data-request="${item.id}" aria-selected="${item.id === state.selected}">
+            ${
+                item.loading
+                    ? '<span class="dbb-option-uri is-loading">Loading…</span>'
+                    : `<span class="dbb-status ${statusOf(item)}">${item.status}</span>
+                       <span class="dbb-option-method">${escape(item.method)}</span>
+                       <span class="dbb-option-uri" title="${escape(title)}">${escape(item.uri)}</span>
+                       <span class="dbb-option-badges">${stacked.has(item.id) ? '<span class="dbb-pill" title="Redirected to this page">redirect</span>' : ''}${requestBadges(item)}</span>
+                       <span class="dbb-option-time">${item.time_ms ? clock(item.time_ms) : ms(item.duration_ms)}</span>
+                       <span class="dbb-option-check">${item.id === state.selected ? icons.check : ''}</span>`
+            }
+        </div>`;
+    }
+
+    function menu() {
+        const items = historyItems();
+        const { error, loading, more, method, ip, here, confirmClear } = state.history;
+        const list =
+            error === 'forbidden'
+                ? '<p class="dbb-empty">History is not available from this address.</p>'
+                : items.length
+                  ? items.map(historyRow).join('')
+                  : `<p class="dbb-empty">${loading ? 'Loading…' : 'No requests match.'}</p>`;
+        return `<div class="dbb-menu">
+            <input class="dbb-input dbb-menu-search" type="search" role="combobox" placeholder="${here ? 'This page only' : 'Search URIs, * for any text'}" value="${escape(state.menuQuery)}"
+                data-focus-key="menu-search" ${here ? 'disabled' : ''}
+                aria-label="Search history" aria-expanded="true" aria-controls="dbb-request-list" aria-activedescendant="${items.some((item) => item.id === state.active) ? `dbb-request-${state.active}` : ''}">
+            <div class="dbb-menu-filters">
+                <select class="dbb-select" data-history="method" aria-label="Method or kind">
+                    ${['', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'CLI', 'JOB']
+                        .map((value) => `<option value="${value}" ${method === value ? 'selected' : ''}>${value || 'All kinds'}</option>`)
+                        .join('')}
+                </select>
+                <input class="dbb-input" type="search" placeholder="IP" value="${escape(ip)}" data-history="ip" data-focus-key="menu-ip" aria-label="Filter by IP">
+                <button class="dbb-action is-small" data-action="history-here" aria-pressed="${here}">This page</button>
+                <div class="dbb-spacer"></div>
+                ${error === 'forbidden' ? '' : `<button class="dbb-action is-small ${confirmClear ? 'is-danger' : ''}" data-action="history-clear">${confirmClear ? 'Click to confirm' : 'Clear'}</button>`}
+            </div>
+            <div class="dbb-menu-list" id="dbb-request-list" role="listbox" aria-label="History">
+                ${list}
+                ${more && !error ? `<button class="dbb-action dbb-more-history" data-action="history-more">${loading ? 'Loading…' : 'Load more'}</button>` : ''}
+            </div>
+        </div>`;
+    }
+
+    function xsrfToken() {
+        const cookie = document.cookie.split('; ').find((part) => part.startsWith('XSRF-TOKEN='));
+        return cookie ? decodeURIComponent(cookie.slice('XSRF-TOKEN='.length)) : '';
+    }
+
+    async function clearHistory() {
+        if (!state.history.confirmClear) {
+            state.history.confirmClear = true;
+            render();
+            setTimeout(() => {
+                if (!state.history.confirmClear) return;
+                state.history.confirmClear = false;
+                render();
+            }, 3000);
+            return;
+        }
+        state.history.confirmClear = false;
+        const response = await originalFetch(endpoint.replace(/\/$/, ''), {
+            method: 'DELETE',
+            headers: { Accept: 'application/json', 'X-XSRF-TOKEN': xsrfToken() },
+        }).catch(() => null);
+        if (response?.status === 403) state.history.error = 'forbidden';
+        if (response?.ok) {
+            for (const id of state.order) if (id !== state.selected) state.records.delete(id);
+            state.order = state.order.filter((id) => id === state.selected);
+            state.history.items = [];
+            state.history.more = false;
+        }
+        render();
+    }
+
+    function openMenu() {
+        state.menu = true;
+        state.menuQuery = '';
+        state.active = state.selected;
+        fetchHistory(false);
+    }
+
+    function closeMenu(focusTrigger) {
+        state.menu = false;
+        render();
+        if (focusTrigger) root.querySelector('.dbb-picker-trigger')?.focus();
+    }
+
+    function choose(id) {
+        if (id === null || id === undefined) return;
+        closeMenu(true);
+        if (!state.records.has(id)) return track(id, true);
+        state.selected = id;
+        render();
+    }
+
+    function moveActive(step) {
+        if (!menuIds().length) return;
+        const ids = menuIds();
+        const index = ids.indexOf(state.active);
+        state.active = step === 'first' ? ids[0] : step === 'last' ? ids.at(-1) : ids[Math.min(Math.max(index + step, 0), ids.length - 1)];
+        render();
+    }
+
+    function placeMenu() {
+        const menu = root.querySelector('.dbb-menu');
+        const trigger = root.querySelector('.dbb-picker-trigger');
+        if (!menu || !trigger) return;
+        const box = trigger.getBoundingClientRect();
+        const above = box.top - 16;
+        const below = window.innerHeight - box.bottom - 16;
+        const prefersBelow = state.dock !== 'bottom';
+        const placeBelow = prefersBelow ? below >= 220 || below >= above : above < 220 && below > above;
+        menu.classList.toggle('is-below', placeBelow);
+        menu.classList.toggle('is-above', !placeBelow);
+        menu.style.maxHeight = `${Math.max(placeBelow ? below : above, 120)}px`;
+    }
+
+    function focusMenu() {
+        const search = root.querySelector('.dbb-menu-search');
+        if (!search) return;
+        search.focus({ preventScroll: true });
+        search.setSelectionRange(search.value.length, search.value.length);
+        root.querySelector('.dbb-option.is-active')?.scrollIntoView({ block: 'nearest' });
+    }
+
+    function settings() {
+        const fallback = boot.editor in editors ? boot.editor : 'vscode';
+        return `<div class="dbb-settings">
+            <label class="dbb-field">
+                <span>Editor</span>
+                <select class="dbb-select" data-setting="editor">
+                    <option value="" ${state.editor ? '' : 'selected'}>App default (${escape(editors[fallback])})</option>
+                    ${Object.entries(editors)
+                        .map(([key, name]) => `<option value="${key}" ${state.editor === key ? 'selected' : ''}>${escape(name)}</option>`)
+                        .join('')}
+                </select>
+            </label>
+            <div class="dbb-field">
+                <span>Position</span>
+                ${group('Position', docks, state.dock, 'dock', (dock) => `${icons[`dock-${dock}`]}<span>${dock}</span>`).replace('dbb-group', 'dbb-group is-labelled')}
+            </div>
+            <div class="dbb-field">
+                <span>Theme</span>
+                ${group('Theme', themes, state.theme, 'theme', (theme) => `${icons[theme]}<span>${theme}</span>`).replace('dbb-group', 'dbb-group is-labelled')}
+            </div>
+            ${toggle('hideEmpty', 'Hide empty tabs')}
+            ${toggle('fullscreen', 'Open in full screen')}
+            ${toggle('autoShow', 'Show new requests automatically', 'Switch to each new page, fetch or XHR request as it arrives.')}
+            ${toggle('poll', 'Poll for new requests', 'Check the server every 2 seconds for requests from other tabs or tools.')}
+            <div class="dbb-settings-footer">
+                <span class="dbb-note">Saved in this browser only.</span>
+                <button class="dbb-action" data-action="reset">Reset to defaults</button>
+            </div>
+        </div>`;
+    }
+
+    function toggle(key, label, hint = '') {
+        return `<label class="dbb-field">
+            <span>${label}${hint ? `<span class="dbb-hint">${hint}</span>` : ''}</span>
+            <input type="checkbox" class="dbb-check" data-setting="${key}" ${state[key] ? 'checked' : ''}>
+        </label>`;
+    }
+
+    function panel(record, tab) {
+        if (tab === 'views') return viewsPanel(activity(record, 'views'));
+        if (activityTabs[tab]) return activityPanel(activity(record, tab));
+        if (tab.startsWith('custom:')) return customPanel(record.custom?.find((collector) => `custom:${collector.name}` === tab));
+        switch (tab) {
+            case 'exceptions':
+                return exceptions(activity(record, 'exceptions'));
+            case 'inertia':
+                return `${record.inertia_page_file ? `<p class="dbb-note">Page: ${source(record.inertia_page_file)}</p>` : ''}<div class="dbb-json">${json(record.inertia_props, 'props', 'props')}</div>`;
+            case 'session':
+                return `<div class="dbb-json">${json(record.session, 'session', 'session')}</div>`;
+            case 'logs':
+                return logsPanel();
+            case 'config':
+                return `<pre class="dbb-block">${escape(state.config?.lines.join('\n') ?? '')}</pre>`;
+            case 'queries':
+                return queries(record);
+            case 'messages':
+                return messages(record);
+            case 'timeline':
+                return timeline(record);
+            default:
+                return request(record);
+        }
+    }
+
+    const keyValues = (rows) =>
+        `<table class="dbb-table">${rows.map(([key, value]) => `<tr><th>${escape(key)}</th><td>${value}</td></tr>`).join('')}</table>`;
+
+    const headers = (title, pairs) =>
+        pairs?.length
+            ? `<h3 class="dbb-heading">${title}</h3>${keyValues(
+                  pairs.map(([name, value]) => [name, `<code class="${value === '••••••' ? 'dbb-masked' : ''}">${escape(value)}</code>`]),
+              )}`
+            : '';
+
+    function missingText(stored) {
+        if (stored?.missing === 403) return 'History is not available from this address.';
+        if (stored?.missing) return 'This request is no longer stored.';
+        return 'Loading…';
+    }
+
+    const kindLabels = { request: 'HTTP request', command: 'Console command', job: 'Queued job' };
+
+    function request(record) {
+        const queryTime = record.queries.reduce((sum, query) => sum + query.duration_ms, 0);
+        const http = isRequest(record);
+        const rows = [
+            ['ID', `<span class="dbb-mono">#${state.selected}</span> <button class="dbb-action is-small" data-action="copy-id">Copy</button>`],
+            ['Kind', escape(kindLabels[record.kind] ?? record.kind ?? kindLabels.request)],
+            [http ? 'Method' : 'Type', escape(record.method)],
+            [http ? 'URI' : record.kind === 'job' ? 'Job' : 'Command', escape(record.uri)],
+            ...(http ? [['Route', record.route ? `<code>${escape(record.route)}</code>` : '-']] : []),
+            ...(record.route_name ? [['Route name', `<code>${escape(record.route_name)}</code>`]] : []),
+            ...(record.handler ? [['Handler', `<code>${escape(record.handler)}</code>${record.handler_location ? ` <span class="dbb-sub">${source(record.handler_location)}</span>` : ''}`]] : []),
+            [http ? 'Status' : 'Exit code', `<span class="dbb-status ${statusOf(record)}">${record.status}</span>`],
+            ['Started', record.time_ms ? `${escape(new Date(record.time_ms).toLocaleString())}` : '-'],
+            ['Duration', ms(record.duration_ms)],
+            ...(record.memory_peak_bytes ? [['Peak memory', megabytes(record.memory_peak_bytes)]] : []),
+            ...(record.user ? [['Auth', record.user.guest ? 'Guest' : `<span class="dbb-mono">${escape(record.user.column ?? 'id')} = ${escape(record.user.id)}</span>`]] : []),
+            ...(http ? [['IP', record.ip ? `<span class="dbb-mono">${escape(record.ip)}</span>` : '-']] : []),
+            ...(http ? [['Inertia component', escape(record.inertia_component ?? '-')]] : []),
+            ['Queries', `${record.queries.length} in ${ms(queryTime)}`],
+        ];
+        const details = record.details?.length
+            ? `<h3 class="dbb-heading">Details</h3>${keyValues(record.details.map(([name, value]) => [name, `<code>${escape(value)}</code>`]))}`
+            : '';
+        const env = record.environment;
+        const laravel = env
+            ? `<h3 class="dbb-heading">Laravel</h3>${keyValues([
+                  ['Version', escape(env.laravel_version ?? '-')],
+                  ['App', escape(env.app_name ?? '-')],
+                  ['Environment', escape(env.environment ?? '-')],
+                  ['Debug', env.debug ? 'on' : 'off'],
+                  ['URL', escape(env.url ?? '-')],
+              ])}`
+            : '';
+        const body =
+            record.request_body !== null && record.request_body !== undefined
+                ? `<h3 class="dbb-heading">Body</h3><div class="dbb-json">${json(record.request_body, 'body', 'body')}</div>`
+                : '';
+        return `${keyValues(rows)}${details}${body}${headers('Request headers', record.request_headers)}${headers('Response headers', record.response_headers)}${headers('Cookies', record.cookies)}${laravel}`;
+    }
+
+    const sqlKeywords =
+        'select|from|where|and|or|not|in|is|null|insert|into|values|update|set|delete|join|left|right|inner|outer|full|cross|on|as|order|by|group|having|limit|offset|returning|conflict|do|nothing|distinct|case|when|then|else|end|asc|desc|union|all|exists|like|ilike|between|true|false|count|sum|avg|min|max|with|default|excluded|create|table|index|drop|alter|primary|key|references|using|lateral|filter|over|partition|coalesce|cast|interval';
+    const sqlTokens = new RegExp(
+        `(--[^\\n]*|/\\*[\\s\\S]*?(?:\\*/|$))|('(?:[^']|'')*'?)|("(?:[^"]|"")*"?|\`[^\`]*\`?)|(\\$\\d+|\\?)|(\\b\\d+(?:\\.\\d+)?\\b)|(\\b(?:${sqlKeywords})\\b)`,
+        'gi',
+    );
+    const rustKeywords =
+        'as|async|await|break|const|continue|crate|dyn|else|enum|extern|false|fn|for|if|impl|in|let|loop|match|mod|move|mut|pub|ref|return|self|Self|static|struct|super|trait|true|type|unsafe|use|where|while|Some|None|Ok|Err';
+    const rustTokens = new RegExp(
+        [
+            '(//[^\\n]*|/\\*[\\s\\S]*?(?:\\*/|$))',
+            '(b?r##"[\\s\\S]*?"##|b?r#"[\\s\\S]*?"#|b?r"[^"]*"|b?"(?:[^"\\\\]|\\\\[\\s\\S])*"?|b?\'(?:[^\'\\\\\\n]|\\\\[^\\n]{1,9}?)\')',
+            '(#!?\\[[^\\]\\n]*\\]?)',
+            '(\\b[a-z_][a-z0-9_]*!(?=\\s*[(\\[{]))',
+            '(\\b0x[0-9a-fA-F_]+(?:[iu](?:8|16|32|64|128|size))?\\b|\\b\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d+)?(?:[iu](?:8|16|32|64|128|size)|f32|f64)?\\b)',
+            `(\\b(?:${rustKeywords})\\b)`,
+        ].join('|'),
+        'g',
+    );
+
+    function tokens(text, pattern, kinds) {
+        const pieces = [];
+        let last = 0;
+        for (const match of text.matchAll(pattern)) {
+            if (!match[0]) continue;
+            if (match.index > last) pieces.push(['', text.slice(last, match.index)]);
+            pieces.push([kinds[match.slice(1).findIndex((group) => group !== undefined)], match[0]]);
+            last = match.index + match[0].length;
+        }
+        if (last < text.length) pieces.push(['', text.slice(last)]);
+        return pieces;
+    }
+
+    function paint(pieces) {
+        return pieces.map(([kind, text]) => (kind ? `<span class="dbb-syn-${kind}">${escape(text)}</span>` : escape(text))).join('');
+    }
+
+    function highlightSql(sql) {
+        return paint(tokens(sql, sqlTokens, ['comment', 'string', 'ident', 'param', 'number', 'keyword']));
+    }
+
+    function highlightRustLines(lines) {
+        const result = [[]];
+        for (const [kind, text] of tokens(lines.join('\n'), rustTokens, ['comment', 'string', 'meta', 'macro', 'number', 'keyword'])) {
+            text.split('\n').forEach((part, index) => {
+                if (index) result.push([]);
+                if (part) result[result.length - 1].push([kind, part]);
+            });
+        }
+        return result.map(paint);
+    }
+
+    function highlightPlan(line) {
+        const label = line.match(/^(\s*)([A-Z][A-Za-z ]*:)(\s.*)$/);
+        if (label) return `${escape(label[1])}<span class="dbb-syn-meta">${escape(label[2])}</span>${highlightSql(label[3])}`;
+        const node = line.match(/^(\s*(?:->\s*)?)(.*?)(\s*\((?:cost|actual)=.*)?$/);
+        return `${escape(node[1])}<span class="dbb-syn-node">${escape(node[2])}</span>${node[3] ? `<span class="dbb-syn-comment">${escape(node[3])}</span>` : ''}`;
+    }
+
+    function formatSql(sql) {
+        return sql
+            .split(/('(?:[^']|'')*'|"(?:[^"]|"")*")/)
+            .map((part, index) =>
+                index % 2
+                    ? part
+                    : part
+                          .replace(
+                              /\s+(from|where|order by|group by|having|limit|offset|values|returning|on conflict|set|union(?: all)?|(?:inner |left |right |full |cross )?join)\b/gi,
+                              '\n$1',
+                          )
+                          .replace(/\s+(and|or)\s+/gi, '\n  $1 '),
+            )
+            .join('');
+    }
+
+    function queries(record) {
+        if (!record.queries.length) return `<p class="dbb-empty">No queries.${record.queries_excluded ? ` ${record.queries_excluded} excluded.` : ''}</p>`;
+        const total = record.queries.reduce((sum, query) => sum + query.duration_ms, 0);
+        const duplicates = record.queries.filter((query) => query.duplicate).length;
+        const connections = [...new Set(record.queries.map((query) => query.connection))];
+        const longest = Math.max(...record.queries.map((query) => query.duration_ms), 0.001);
+        let rows = record.queries.map((query, index) => ({ query, index }));
+        if (state.onlyDuplicates) rows = rows.filter(({ query }) => query.duplicate);
+        if (connections.includes(state.connection)) rows = rows.filter(({ query }) => query.connection === state.connection);
+        if (state.sortQueries === 'duration') rows.sort((a, b) => b.query.duration_ms - a.query.duration_ms);
+        return `
+            <div class="dbb-toolbar">
+                <span class="dbb-note">${record.queries.length} ${record.queries.length === 1 ? 'query' : 'queries'} in ${ms(total)}${duplicates ? ` · ${duplicates} duplicates` : ''}${record.queries_excluded ? ` · ${record.queries_excluded} excluded` : ''}</span>
+                <div class="dbb-spacer"></div>
+                ${
+                    connections.length > 1
+                        ? `<select class="dbb-select" data-filter="connection" aria-label="Connection">
+                            <option value="">All connections</option>
+                            ${connections.map((name) => `<option value="${escape(name)}" ${state.connection === name ? 'selected' : ''}>${escape(name)}</option>`).join('')}
+                        </select>`
+                        : ''
+                }
+                ${duplicates ? `<button class="dbb-action" data-action="duplicates" aria-pressed="${state.onlyDuplicates}">Duplicates only</button>` : ''}
+                <button class="dbb-action" data-action="format" aria-pressed="${state.formatSql}">Format SQL</button>
+                ${group('Order', ['time', 'duration'], state.sortQueries, 'sort', (order) => `<span>${order === 'time' ? 'In order' : 'Slowest'}</span>`).replace('dbb-group', 'dbb-group is-labelled')}
+            </div>
+            ${rows.length ? '' : '<p class="dbb-empty">No queries match.</p>'}
+            <table class="dbb-table">
+                ${rows
+                    .map(({ query, index }) => {
+                        const explain = state.explains.get(`${state.selected}:${index}`);
+                        return `<tr class="${query.slow ? 'is-slow' : ''}">
+                            <td class="dbb-time">
+                                ${ms(query.duration_ms)}
+                                <span class="dbb-duration" style="--dbb-share:${((query.duration_ms / longest) * 100).toFixed(1)}%" aria-hidden="true"></span>
+                            </td>
+                            <td>
+                                <code class="dbb-sql">${highlightSql(state.formatSql ? formatSql(query.sql) : query.sql)}</code>
+                                ${query.bindings.length ? `<div class="dbb-sub">bindings: ${escape(query.bindings.join(', '))}</div>` : ''}
+                                <div class="dbb-sub">${escape(query.connection)} · ${source(query.origin ?? query.location)}
+                                    ${query.origin && query.origin !== query.location ? `<span class="dbb-dim">built at ${source(query.location)}</span>` : ''}
+                                    ${query.duplicate ? '<span class="dbb-flag">duplicate</span>' : ''}
+                                    ${query.bindings_hidden ? '<span class="dbb-flag is-muted" title="Laravel hid at least one bound value">values hidden</span>' : ''}
+                                    ${query.slow ? '<span class="dbb-flag is-error">slow</span>' : ''}
+                                </div>
+                                ${query.backtrace?.length > 1 ? `<details class="dbb-trace"><summary>Call stack (${query.backtrace.length})</summary><ol>${query.backtrace.map((frame) => `<li>${source(frame)}</li>`).join('')}</ol></details>` : ''}
+                                ${explain ? plan(explain, query) : ''}
+                                ${state.results.has(`${state.selected}:${index}`) ? resultTable(state.results.get(`${state.selected}:${index}`)) : ''}
+                            </td>
+                            <td class="dbb-actions">
+                                <button class="dbb-action" data-action="copy" data-index="${index}">Copy</button>
+                                ${query.explainable && boot.features?.explain !== false ? `<button class="dbb-action" data-action="explain" data-index="${index}" aria-pressed="${Boolean(explain)}">Explain</button>` : ''}
+                                ${query.runnable && boot.features?.query_result !== false ? `<button class="dbb-action" data-action="run" data-index="${index}" aria-pressed="${state.results.has(`${state.selected}:${index}`)}">Run</button>` : ''}
+                            </td>
+                        </tr>`;
+                    })
+                    .join('')}
+            </table>`;
+    }
+
+    function plan(explain, query) {
+        if (explain.loading) return '<div class="dbb-plan is-loading">Explaining…</div>';
+        if (explain.error) return `<div class="dbb-plan is-error">${escape(explain.error)}</div>`;
+        return `<div class="dbb-plan-box">
+            <pre class="dbb-plan">${explain.plan.map(highlightPlan).join('\n')}</pre>
+            <form class="dbb-visual" method="post" action="https://explain.dalibo.com/new" target="_blank">
+                <input type="hidden" name="title" value="${escape(`${location.pathname} #${state.selected}`)}">
+                <input type="hidden" name="plan" value="${escape(explain.plan.join('\n'))}">
+                <input type="hidden" name="query" value="${escape(query.sql)}">
+                <button type="submit" class="dbb-action is-small" title="Sends this plan and SQL to explain.dalibo.com">Visual explain ↗</button>
+            </form>
+        </div>`;
+    }
+
+    function resultTable(result) {
+        if (result.loading) return '<div class="dbb-plan is-loading">Running…</div>';
+        if (result.error) return `<div class="dbb-plan is-error">${escape(result.error)}</div>`;
+        if (!result.rows.length) return '<div class="dbb-plan">No rows.</div>';
+        const cell = (value) => (value === null ? '<span class="dbb-json-null">null</span>' : escape(typeof value === 'object' ? JSON.stringify(value) : value));
+        return `<div class="dbb-result">
+            <table class="dbb-table">
+                <tr>${result.columns.map((column) => `<th>${escape(column)}</th>`).join('')}</tr>
+                ${result.rows.map((row) => `<tr>${row.map((value) => `<td>${cell(value)}</td>`).join('')}</tr>`).join('')}
+            </table>
+            <p class="dbb-note">${result.rows.length} row${result.rows.length === 1 ? '' : 's'}${result.rows.length === 100 ? ', first 100 only' : ''}</p>
+        </div>`;
+    }
+
+    async function runQuery(index) {
+        const key = `${state.selected}:${index}`;
+        if (state.results.has(key) && !state.results.get(key).loading) {
+            state.results.delete(key);
+            return render();
+        }
+        state.results.set(key, { loading: true });
+        render();
+        const response = await originalFetch(`${endpoint}${state.selected}/queries/${index}/result`, { headers: { Accept: 'application/json' } }).catch(() => null);
+        const data = response ? await response.json().catch(() => ({})) : {};
+        state.results.set(
+            key,
+            response?.ok ? { columns: data.columns ?? [], rows: data.rows ?? [] } : { error: data.message ?? `The query could not run (${response?.status ?? 'network error'}).` },
+        );
+        render();
+    }
+
+    async function runExplain(index) {
+        const key = `${state.selected}:${index}`;
+        if (state.explains.has(key) && !state.explains.get(key).loading) {
+            state.explains.delete(key);
+            return render();
+        }
+        state.explains.set(key, { loading: true });
+        render();
+        const response = await originalFetch(`${endpoint}${state.selected}/queries/${index}/explain`, {
+            headers: { Accept: 'application/json' },
+        });
+        const data = await response.json().catch(() => ({}));
+        state.explains.set(key, response.ok ? { plan: data.plan ?? [] } : { error: data.message ?? `Explain failed (${response.status}).` });
+        render();
+    }
+
+    const fields = (pairs) => pairs.map(([key, value]) => `${escape(key)}=${escape(value)}`).join(' · ');
+
+    function messages(record) {
+        if (!record.messages.length) return '<p class="dbb-empty">No messages.</p>';
+        return `<div class="dbb-toolbar">
+                <input class="dbb-input" type="search" placeholder="Search messages" value="${escape(state.filter.q)}" data-filter="q" data-focus-key="messages-q" aria-label="Search messages">
+                <select class="dbb-select" data-filter="level" aria-label="Level">
+                    <option value="">All levels</option>
+                    ${levels.map((level) => `<option value="${level}" ${state.filter.level === level ? 'selected' : ''}>${level}</option>`).join('')}
+                </select>
+            </div>
+            <div data-messages>${messageRows(record)}</div>`;
+    }
+
+    function messageRows(record) {
+        const q = state.filter.q.trim().toLowerCase();
+        const rows = record.messages
+            .map((message, index) => ({ message, key: `${state.selected}:${index}` }))
+            .filter(
+                ({ message }) =>
+                    (!state.filter.level || message.level.toUpperCase() === state.filter.level) &&
+                    (!q || [message.message, message.target, ...message.fields.flat()].join(' ').toLowerCase().includes(q)),
+            );
+        if (!rows.length) return '<p class="dbb-empty">No messages match.</p>';
+        return `<table class="dbb-table">${rows
+            .map(({ message, key }) => {
+                const long = message.message.length > 160 || message.message.includes('\n');
+                const open = state.longMessages.has(key);
+                return `<tr>
+                    <td class="dbb-time">${ms(message.at_ms)}</td>
+                    <td class="dbb-level-cell"><span class="dbb-level is-${escape(message.level.toLowerCase())}">${escape(message.level)}</span></td>
+                    <td>
+                        ${message.message ? `<div class="dbb-message ${long && !open ? 'is-clamped' : ''}">${escape(message.message)}</div>` : ''}
+                        ${long ? `<button class="dbb-more" data-action="more" data-key="${key}" aria-expanded="${open}">${open ? 'Show less' : 'Show more'}</button>` : ''}
+                        ${message.value !== null && message.value !== undefined ? `<div class="dbb-json">${json(message.value, message.target === 'dump' ? 'dump' : 'value', `dump-${key}`)}</div>` : ''}
+                        <div class="dbb-sub">${[escape(message.target), fields(message.fields), message.location ? source(message.location) : ''].filter(Boolean).join(' · ')}</div>
+                    </td>
+                </tr>`;
+            })
+            .join('')}</table>`;
+    }
+
+    function toggleMessage(button) {
+        const key = button.dataset.key;
+        const open = !state.longMessages.has(key);
+        if (open) state.longMessages.add(key);
+        else state.longMessages.delete(key);
+        button.previousElementSibling.classList.toggle('is-clamped', !open);
+        button.setAttribute('aria-expanded', open);
+        button.textContent = open ? 'Show less' : 'Show more';
+    }
+
+    function exceptions(entries) {
+        const groups = new Map();
+        for (const entry of entries) {
+            const location = entry.fields.find(([key]) => key === 'location')?.[1] ?? '';
+            const key = `${entry.message}\u0000${location}`;
+            if (groups.has(key)) groups.get(key).count += 1;
+            else groups.set(key, { entry, count: 1 });
+        }
+        return [...groups.values()]
+            .map(({ entry, count }) => {
+                const field = (name) => entry.fields.find(([key]) => key === name)?.[1];
+                let causes = [];
+                try {
+                    causes = JSON.parse(field('causes') ?? '[]');
+                } catch {
+                    causes = [];
+                }
+                return `<div class="dbb-exception">
+                    <div class="dbb-exception-type">
+                        <span>${escape(field('type') ?? 'Error')}${count > 1 ? ` <span class="dbb-pill is-error" title="Occurrences">×${count}</span>` : ''}</span>
+                        <span class="dbb-time">${ms(entry.at_ms)}</span>
+                    </div>
+                    <div class="dbb-exception-message">${escape(entry.message)}</div>
+                    ${field('location') ? `<div class="dbb-sub">${source(field('location'))}</div>` : ''}
+                    ${entry.code ? codeSnippet(entry.code, groups.size === 1) : ''}
+                    ${causes.length ? `<ol class="dbb-causes">${causes.map((cause) => `<li>${escape(cause)}</li>`).join('')}</ol>` : ''}
+                </div>`;
+            })
+            .join('');
+    }
+
+    function codeSnippet(code, open) {
+        const width = String(code.start_line + code.lines.length - 1).length;
+        const painted = highlightRustLines(code.lines);
+        return `<details class="dbb-code" ${open ? 'open' : ''}>
+            <summary>Code</summary>
+            <pre>${code.lines
+                .map((_, index) => {
+                    const number = code.start_line + index;
+                    return `<span class="${number === code.line ? 'is-line' : ''}"><span class="dbb-code-number">${String(number).padStart(width)}</span>${painted[index]}</span>`;
+                })
+                .join('\n')}</pre>
+        </details>`;
+    }
+
+    function customPanel(collector) {
+        if (!collector?.entries.length) return '<p class="dbb-empty">No entries.</p>';
+        return `<div class="dbb-json">${collector.entries.map((entry, index) => json(entry, index, `custom-${collector.name}-${index}`)).join('')}</div>`;
+    }
+
+    function logsPanel() {
+        if (!state.logs) return '<p class="dbb-empty">Loading…</p>';
+        return `<div class="dbb-toolbar">
+                <span class="dbb-note">${escape(state.logs.file)} · last ${state.logs.lines.length} lines</span>
+                <div class="dbb-spacer"></div>
+                <button class="dbb-action is-small" data-action="logs-refresh">Refresh</button>
+            </div>
+            <pre class="dbb-block">${state.logs.lines.map((line) => `<span class="${/\b(ERROR|CRITICAL|ALERT|EMERGENCY)\b/.test(line) ? 'is-error' : /\bWARN(ING)?\b/.test(line) ? 'is-warning' : ''}">${escape(line)}</span>`).join('\n')}</pre>`;
+    }
+
+    const unavailableKey = 'laravel-debugbar-unavailable';
+
+    async function loadExtra(name) {
+        if (boot.features && boot.features[name] === false) return;
+        const unavailable = new Set(JSON.parse(sessionStorage.getItem(unavailableKey) || '[]'));
+        if (!boot.features && unavailable.has(name)) return;
+        const response = await originalFetch(`${prefix}/${name}`, { headers: { Accept: 'application/json' } }).catch(() => null);
+        if (response?.status === 403 || response?.status === 404) {
+            unavailable.add(name);
+            sessionStorage.setItem(unavailableKey, JSON.stringify([...unavailable]));
+        }
+        state[name] = response?.ok ? await response.json() : null;
+        render();
+    }
+
+    function viewsPanel(entries) {
+        const groups = new Map();
+        for (const entry of entries) {
+            const name = entry.fields.find(([key]) => key === 'view')?.[1] ?? entry.message;
+            const group = groups.get(name) ?? { name, count: 0, total: 0, timed: false, first: entry.at_ms, file: entry.fields.find(([key]) => key === 'file')?.[1], params: entry.fields.find(([key]) => key === 'params')?.[1], data: entry.value };
+            group.count += 1;
+            group.total += entry.duration_ms ?? 0;
+            group.timed ||= entry.duration_ms != null;
+            groups.set(name, group);
+        }
+        return `<table class="dbb-table">${[...groups.values()]
+            .map(
+                (group) => `<tr>
+                    <td class="dbb-time">${ms(group.first)}</td>
+                    <td><span class="dbb-mono">${escape(group.name)}</span>${group.file ? ` <span class="dbb-sub">${source(group.file)}</span>` : ''}${group.count > 1 ? ` <span class="dbb-pill" title="Rendered ${group.count} times">×${group.count}</span>` : ''}${group.params !== undefined ? ` <span class="dbb-pill" title="Parameters passed to the view">${escape(group.params)} params</span>` : ''}${group.data !== null && group.data !== undefined ? `<div class="dbb-json">${json(group.data, 'data', `view-${escape(group.name)}`)}</div>` : ''}</td>
+                    <td class="dbb-time">${group.timed ? ms(group.total) : ''}</td>
+                </tr>`,
+            )
+            .join('')}</table>`;
+    }
+
+    function json(value, key, path) {
+        const label = `<span class="dbb-json-key">${escape(key)}</span>`;
+        if (value !== null && typeof value === 'object') {
+            const entries = Array.isArray(value) ? value.map((item, index) => [index, item]) : Object.entries(value);
+            const size = Array.isArray(value) ? `[${entries.length}]` : `{${entries.length}}`;
+            if (!entries.length) return `<div class="dbb-json-leaf">${label}<span class="dbb-json-meta">${Array.isArray(value) ? '[]' : '{}'}</span></div>`;
+            const open = path.includes('.') ? state.expanded.has(path) : !state.collapsed.has(path);
+            return `<details data-path="${escape(path)}" ${open ? 'open' : ''}>
+                <summary>${label}<span class="dbb-json-meta">${size}</span></summary>
+                <div class="dbb-json-children">${entries.map(([child, item]) => json(item, child, `${path}.${child}`)).join('')}</div>
+            </details>`;
+        }
+        const type = value === null ? 'null' : typeof value;
+        const text = type === 'string' ? `"${value}"` : String(value);
+        return `<div class="dbb-json-leaf">${label}<span class="dbb-json-${type}">${escape(text)}</span></div>`;
+    }
+
+    function forgetButton(entry) {
+        if (entry.kind !== 'cache' || !/hit|written/i.test(entry.message)) return '';
+        const field = (name) => entry.fields.find(([key]) => key === name)?.[1];
+        const key = field('key');
+        if (!key) return '';
+        const store = field('store') ?? '';
+        const result = state.forgotten.get(`${store}\u0000${key}`);
+        if (result !== undefined) return `<span class="dbb-note">${result === true ? 'Forgotten' : result === false ? 'Not in cache' : escape(result)}</span>`;
+        return `<button class="dbb-action is-small" data-action="forget" data-store="${escape(store)}" data-key="${escape(key)}">Forget</button>`;
+    }
+
+    async function forget(button) {
+        const { store, key } = button.dataset;
+        const params = new URLSearchParams({ key });
+        if (store) params.set('store', store);
+        const response = await originalFetch(`${prefix}/cache?${params}`, {
+            method: 'DELETE',
+            headers: { Accept: 'application/json', 'X-XSRF-TOKEN': xsrfToken() },
+        }).catch(() => null);
+        const data = response?.ok ? await response.json().catch(() => ({})) : null;
+        state.forgotten.set(`${store}\u0000${key}`, data ? data.forgotten === true : response?.status === 403 ? 'Not allowed' : 'Failed');
+        render();
+    }
+
+    function activityPanel(entries) {
+        return `<table class="dbb-table">${entries
+            .map(
+                (entry) => `<tr>
+                    <td class="dbb-time">${ms(entry.at_ms)}</td>
+                    <td>
+                        ${escape(entry.message)}
+                        ${entry.fields.length ? `<div class="dbb-sub">${fields(entry.fields)}</div>` : ''}
+                    </td>
+                    <td class="dbb-actions">${forgetButton(entry)}</td>
+                    <td class="dbb-time">${entry.duration_ms == null ? '' : ms(entry.duration_ms)}</td>
+                </tr>`,
+            )
+            .join('')}</table>`;
+    }
+
+    const timelineKinds = { measure: 'Measure', query: 'Query', cache: 'Cache', http: 'HTTP', view: 'View', mail: 'Mail' };
+    const activityKind = { cache: 'cache', redis: 'cache', http: 'http', views: 'view', mail: 'mail' };
+
+    function timelineItems(record) {
+        const items = [
+            ...record.measures.map((measure) => ({ label: measure.label, start_ms: measure.start_ms, duration_ms: measure.duration_ms, kind: 'measure', params: measure.params ?? [] })),
+            ...(record.activity ?? [])
+                .filter((entry) => entry.duration_ms != null && activityKind[entry.kind])
+                .map((entry) => ({
+                    label: entry.kind === 'http' ? entry.message.replace(/\s+\d+(?:\.\d+)?(?:µs|ms|s)$/, '') : entry.message,
+                    start_ms: Math.max(entry.at_ms - entry.duration_ms, 0),
+                    duration_ms: entry.duration_ms,
+                    kind: activityKind[entry.kind],
+                    params: (entry.fields ?? []).filter(([key]) => key !== 'location'),
+                    location: entry.fields?.find(([key]) => key === 'location')?.[1],
+                })),
+            ...(boot.features?.timeline_queries
+                ? record.queries.map((query) => ({ label: query.sql, start_ms: query.start_ms, duration_ms: query.duration_ms, kind: 'query', params: [], sql: query.sql, location: query.location }))
+                : []),
+        ].sort((a, b) => a.start_ms - b.start_ms || b.duration_ms - a.duration_ms);
+        const open = [];
+        for (const item of items) {
+            const end = item.start_ms + item.duration_ms;
+            while (open.length && end > open[open.length - 1].start_ms + open[open.length - 1].duration_ms + 0.001) open.pop();
+            item.depth = open.length;
+            item.parent = open.at(-1);
+            open.push(item);
+        }
+        return items;
+    }
+
+    function repeatedLabels(items, total) {
+        const groups = new Map();
+        for (const item of items) {
+            const group = groups.get(item.label) ?? { label: item.label, kind: item.kind, count: 0, total: 0 };
+            group.count += 1;
+            group.total += item.duration_ms;
+            groups.set(item.label, group);
+        }
+        const repeated = [...groups.values()].filter((group) => group.count > 1).sort((a, b) => b.total - a.total);
+        if (!repeated.length) return '';
+        return `<ul class="dbb-tl-repeats">${repeated
+            .map(
+                (group) => `<li><i class="dbb-swatch is-${group.kind}"></i><span class="dbb-tl-name" title="${escape(group.label)}">${escape(group.label)}</span>
+                    <span class="dbb-tl-ms">${group.count}×, ${ms(group.total)} total, ${percent(group.total, total)}</span></li>`,
+            )
+            .join('')}</ul>`;
+    }
+
+    const percent = (value, total) => `${((value / total) * 100).toFixed(value / total < 0.1 ? 1 : 0)}%`;
+
+    function timelineTip(item) {
+        const rows = [
+            ['Start', ms(item.start_ms)],
+            ['Duration', ms(item.duration_ms)],
+            ...item.params.map(([key, value]) => [key, escape(value)]),
+            ...(item.location ? [['Location', escape(item.location)]] : []),
+        ];
+        return `<strong class="dbb-tip-title">${item.sql ? `<code class="dbb-sql">${highlightSql(item.sql)}</code>` : escape(item.label)}</strong>
+            <dl>${rows.map(([key, value]) => `<dt>${escape(key)}</dt><dd>${value}</dd>`).join('')}</dl>`;
+    }
+
+    function timelineRow(item, total) {
+        const start = (item.start_ms / total) * 100;
+        const width = (item.duration_ms / total) * 100;
+        const end = Math.min(start + width, 100);
+        const place = start < 55 ? `left:${start}%;max-width:${100 - start}%` : `right:${100 - end}%;max-width:${end}%;justify-content:flex-end`;
+        return `<div class="dbb-tl-row" tabindex="0" data-tip>
+            <div class="dbb-tl-track">
+                <span class="dbb-tl-label" style="${place}">${item.depth ? `<span class="dbb-tl-nest" style="padding-inline-start:${(item.depth - 1) * 12}px" title="Inside ${escape(item.parent.label)}">↳</span>` : ''}<span class="dbb-tl-name">${escape(item.label)}</span><span class="dbb-tl-ms">${ms(item.duration_ms)}</span></span>
+                <span class="dbb-tl-bar is-${item.kind}" style="left:${start}%;width:max(2px, ${width}%)"></span>
+            </div>
+            <div class="dbb-tl-percent">${percent(item.duration_ms, total)}</div>
+            <div class="dbb-tip-source" hidden>${timelineTip(item)}</div>
+        </div>`;
+    }
+
+    function timeline(record) {
+        const total = Math.max(record.duration_ms, 0.001);
+        const items = timelineItems(record);
+        const kinds = Object.keys(timelineKinds).filter((kind) => items.some((item) => item.kind === kind));
+        const request = { label: 'Request', start_ms: 0, duration_ms: record.duration_ms, kind: 'request', params: [] };
+        return `<div class="dbb-timeline">
+            <div class="dbb-tl-head">
+                <div class="dbb-tl-legend">${kinds.map((kind) => `<span><i class="dbb-swatch is-${kind}"></i>${timelineKinds[kind]}</span>`).join('')}</div>
+                ${boot.features?.timeline_queries ? '' : '<span class="dbb-note">Queries are in the Queries tab</span>'}
+            </div>
+            ${repeatedLabels(items, total)}
+            <div class="dbb-tl-row dbb-tl-axis" aria-hidden="true">
+                <div class="dbb-tl-track">${[0, 0.25, 0.5, 0.75, 1].map((step) => `<span style="left:${step * 100}%">${step ? ms(total * step) : '0ms'}</span>`).join('')}</div>
+                <div class="dbb-tl-percent"></div>
+            </div>
+            ${[request, ...items].map((item) => timelineRow(item, total)).join('')}
+            ${items.length ? '' : '<p class="dbb-empty">No measures or timed activity.</p>'}
+        </div>`;
+    }
+
+    function showTip(row) {
+        const tip = root.querySelector('.dbb-tip');
+        const source = row?.querySelector('.dbb-tip-source');
+        if (!tip || !source) return;
+        tip.innerHTML = source.innerHTML;
+        tip.hidden = false;
+        const bar = row.querySelector('.dbb-tl-bar').getBoundingClientRect();
+        const box = tip.getBoundingClientRect();
+        const left = Math.min(Math.max(bar.left, 8), window.innerWidth - box.width - 8);
+        const below = bar.bottom + 6;
+        tip.style.left = `${left}px`;
+        tip.style.top = `${below + box.height > window.innerHeight - 8 ? bar.top - box.height - 6 : below}px`;
+    }
+
+    function hideTip() {
+        const tip = root.querySelector('.dbb-tip');
+        if (tip) tip.hidden = true;
+    }
+
+    root.addEventListener('pointerover', (event) => {
+        const row = event.target.closest?.('[data-tip]');
+        if (row) showTip(row);
+        else hideTip();
+    });
+    root.addEventListener('pointerleave', hideTip);
+    root.addEventListener('focusin', (event) => event.target.matches?.('[data-tip]') && showTip(event.target));
+    root.addEventListener('focusout', hideTip);
+
+    const clampHeight = (height) => Math.min(Math.max(height, minHeight), window.innerHeight - 80);
+    const clampWidth = (width) => Math.min(Math.max(width, minWidth), window.innerWidth - 80);
+
+    let pointer = null;
+
+    root.addEventListener('pointerdown', (event) => {
+        const handle = event.target.closest('[data-resize], [data-drag]');
+        if (!handle || event.button !== 0) return;
+        pointer = { kind: handle.dataset.resize !== undefined ? 'resize' : 'drag', x: event.clientX, y: event.clientY, moved: false };
+        handle.setPointerCapture(event.pointerId);
+        event.preventDefault();
+    });
+
+    root.addEventListener('pointermove', (event) => {
+        if (!pointer) return;
+        if (pointer.kind === 'resize' && state.dock === 'bottom') {
+            const header = root.querySelector('.dbb-header').offsetHeight;
+            state.height = clampHeight(window.innerHeight - event.clientY - header);
+            root.querySelector('.dbb-body').style.height = `${state.height}px`;
+            reserveSpace();
+        } else if (pointer.kind === 'resize') {
+            state.width = clampWidth(state.dock === 'left' ? event.clientX : window.innerWidth - event.clientX);
+            root.style.width = `${state.width}px`;
+            reserveSpace();
+        } else if (Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) > 4) {
+            pointer.moved = true;
+            root.style.translate =
+                state.dock === 'bottom' ? `${event.clientX - pointer.x}px 0` : `0 ${event.clientY - pointer.y}px`;
+        }
+    });
+
+    root.addEventListener('pointerup', (event) => {
+        if (!pointer) return;
+        if (pointer.kind === 'drag' && pointer.moved) {
+            const dropped = root.getBoundingClientRect();
+            state.icon[state.dock] =
+                state.dock === 'bottom'
+                    ? event.clientX < window.innerWidth / 2 ? 'left' : 'right'
+                    : event.clientY < window.innerHeight / 2 ? 'top' : 'bottom';
+            root.style.translate = '';
+            render();
+            snapFrom(dropped);
+        }
+        root.dataset.dragged = pointer.moved ? 'true' : '';
+        pointer = null;
+        save();
+    });
+
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+    function snapFrom(dropped) {
+        if (reducedMotion.matches) return;
+        const placed = root.getBoundingClientRect();
+        root.animate(
+            [{ translate: `${dropped.left - placed.left}px ${dropped.top - placed.top}px` }, { translate: '0 0' }],
+            { duration: 220, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
+        );
+    }
+
+    async function copy(button) {
+        const query = state.records.get(state.selected)?.queries[Number(button.dataset.index)];
+        if (!query) return;
+        await navigator.clipboard.writeText(query.sql);
+        button.textContent = 'Copied';
+        setTimeout(() => button.isConnected && (button.textContent = 'Copy'), 1200);
+    }
+
+    root.addEventListener('click', (event) => {
+        const option = event.target.closest('[data-request]');
+        if (option) return choose(Number(option.dataset.request));
+        const copyable = event.target.closest('[data-copy]');
+        if (copyable && (copyable.tagName !== 'A' || event.altKey)) {
+            event.preventDefault();
+            return copyText(copyable.dataset.copy, copyable);
+        }
+        const target = event.target.closest('button');
+        if (!target || target.form) return;
+        if (root.dataset.dragged) {
+            root.dataset.dragged = '';
+            return;
+        }
+        if (target.dataset.action === 'picker') return state.menu ? closeMenu(true) : openMenu();
+        if (target.dataset.action === 'copy') return copy(target);
+        if (target.dataset.action === 'explain') return runExplain(Number(target.dataset.index));
+        if (target.dataset.action === 'run') return runQuery(Number(target.dataset.index));
+        if (target.dataset.action === 'forget') return forget(target);
+        if (target.dataset.action === 'more') return toggleMessage(target);
+        if (target.dataset.action === 'logs-refresh') return loadExtra('logs');
+        if (target.dataset.action === 'history-more') return fetchHistory(true);
+        if (target.dataset.action === 'history-clear') return clearHistory();
+        if (target.dataset.action === 'history-here') {
+            state.history.here = !state.history.here;
+            return fetchHistory(false);
+        }
+        if (target.dataset.action === 'copy-id') return copyText(String(state.selected), target);
+        if (target.dataset.action === 'fullscreen') {
+            state.fullscreen = !(state.fullscreen && state.view === 'open');
+            state.view = 'open';
+        }
+        if (target.dataset.action === 'reset') resetSettings();
+        if (target.dataset.action === 'duplicates') state.onlyDuplicates = !state.onlyDuplicates;
+        if (target.dataset.action === 'format') state.formatSql = !state.formatSql;
+        if (target.dataset.sort) state.sortQueries = target.dataset.sort;
+        if (target.dataset.action === 'settings') {
+            state.settings = !(state.settings && state.view === 'open');
+            state.view = 'open';
+        }
+        if (target.dataset.view) state.view = target.dataset.view;
+        if (target.dataset.theme) state.theme = target.dataset.theme;
+        if (target.dataset.dock) state.dock = target.dataset.dock;
+        if (target.dataset.tab) {
+            state.view = state.view === 'open' && !state.settings && state.tab === target.dataset.tab ? 'collapsed' : 'open';
+            state.tab = target.dataset.tab;
+            state.settings = false;
+        }
+        save();
+        render();
+    });
+
+    root.addEventListener('change', (event) => {
+        const { dataset } = event.target;
+        if (dataset.setting === 'editor') state.editor = event.target.value || null;
+        if (['hideEmpty', 'fullscreen', 'autoShow', 'poll'].includes(dataset.setting)) state[dataset.setting] = event.target.checked;
+        if (dataset.filter === 'connection') state.connection = event.target.value;
+        if (dataset.history === 'method') {
+            state.history.method = event.target.value;
+            return fetchHistory(false);
+        }
+        if (dataset.filter === 'level') state.filter.level = event.target.value;
+        if (dataset.setting === undefined && dataset.filter === undefined) return;
+        save();
+        render();
+    });
+
+    const menuKeys = { ArrowDown: 1, ArrowUp: -1, Home: 'first', End: 'last' };
+
+    root.addEventListener('keydown', (event) => {
+        if (event.target.matches('.dbb-picker-trigger') && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+            event.preventDefault();
+            return openMenu();
+        }
+        if (!event.target.matches('.dbb-menu-search')) return;
+        if (event.key in menuKeys) {
+            event.preventDefault();
+            return moveActive(menuKeys[event.key]);
+        }
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            return choose(state.active);
+        }
+        if (event.key === 'Escape') return closeMenu(true);
+        if (event.key === 'Tab') closeMenu(false);
+    });
+
+    document.addEventListener('pointerdown', (event) => {
+        if (state.menu && !event.target.closest?.('#laravel-debugbar .dbb-picker')) closeMenu(false);
+    });
+
+    root.addEventListener('input', (event) => {
+        if (event.target.matches('.dbb-menu-search')) {
+            state.menuQuery = event.target.value;
+            return refetchHistory();
+        }
+        if (event.target.dataset.history === 'ip') {
+            state.history.ip = event.target.value;
+            return refetchHistory();
+        }
+        if (event.target.dataset.filter !== 'q') return;
+        state.filter.q = event.target.value;
+        const list = root.querySelector('[data-messages]');
+        const record = state.records.get(state.selected);
+        if (list && record) list.innerHTML = messageRows(record);
+    });
+
+    root.addEventListener(
+        'toggle',
+        (event) => {
+            const path = event.target.dataset?.path;
+            if (!path) return;
+            if (!path.includes('.')) {
+                if (event.target.open) state.collapsed.delete(path);
+                else state.collapsed.add(path);
+            } else if (event.target.open) state.expanded.add(path);
+            else state.expanded.delete(path);
+        },
+        true,
+    );
+
+    root.addEventListener(
+        'wheel',
+        (event) => {
+            const strip = event.target.closest('.dbb-tabstrip');
+            if (!strip || strip.scrollWidth <= strip.clientWidth || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+            strip.scrollLeft += event.deltaY;
+            event.preventDefault();
+        },
+        { passive: false },
+    );
+
+    root.addEventListener('scroll', (event) => (event.target.classList?.contains('dbb-tabstrip') ? markOverflow() : hideTip()), true);
+
+    window.addEventListener('resize', markOverflow);
+
+    prefersDark.addEventListener('change', () => state.theme === 'system' && render());
+
+    for (const name of ['inertia:navigate', 'inertia:finish']) {
+        document.addEventListener(name, () => requestAnimationFrame(reserveSpace));
+    }
+
+    async function poll() {
+        if (!state.poll || document.visibilityState !== 'visible') return;
+        const response = await originalFetch(endpoint.replace(/\/$/, ''), { headers: { Accept: 'application/json' } }).catch(() => null);
+        if (!response?.ok) return;
+        const summaries = await response.json();
+        const newest = Math.max(boot.id ?? 0, ...state.order);
+        for (const { id } of summaries.filter((summary) => summary.id > newest).sort((a, b) => a.id - b.id)) track(id);
+    }
+
+    setInterval(poll, 2000);
+
+    for (const id of stacked) track(id);
+    track(boot.id, true);
+    loadExtra('logs');
+    loadExtra('config');
+})();

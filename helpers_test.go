@@ -1,0 +1,129 @@
+package debugbar_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	laravel "go.laravel.com"
+	"go.laravel.com/cache"
+	"go.laravel.com/config"
+	"go.laravel.com/db"
+	"go.laravel.com/db/sqlite"
+	"go.laravel.com/laraveltest"
+	"go.laravel.com/routing"
+	"go.laravel.com/web"
+	"go.laravel.com/webtest"
+
+	debugbar "github.com/eznix86/laravel-go-debugbar"
+)
+
+const page = "<html><body><h1>Hello</h1></body></html>"
+
+var enabled = laraveltest.Env(map[string]string{"DEBUGBAR_ENABLED": "true"})
+
+func newApp(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
+	t.Helper()
+
+	with = append([]laraveltest.Option{
+		laraveltest.Env(map[string]string{"DATABASE_URL": "sqlite::memory:", "DEBUGBAR_STORAGE": "memory"}),
+	}, with...)
+
+	var logger *slog.Logger
+
+	return laraveltest.New(t, laravel.Options{
+		Drivers:  []db.Driver{sqlite.Driver},
+		Packages: []laravel.Package{debugbar.New()},
+		Views:    fstest.MapFS{"dashboard.html": {Data: []byte("<html><body>Hi {{.user}}</body></html>")}},
+		Routes: laravel.Routes{Web: func(route *routing.Router, cfg *config.Config) {
+			hostRoutes(route, func() *slog.Logger { return logger })
+		}},
+		LogHandler: func(next slog.Handler, _ *config.Env) (slog.Handler, error) {
+			logger = slog.New(next)
+			return next, nil
+		},
+	}, with...)
+}
+
+// hostRoutes are the application's routes. logger is the application's
+// logger, which slog's default is once the application runs.
+func hostRoutes(route *routing.Router, logger func() *slog.Logger) {
+	route.Get("/page", func(r *web.Request) *web.Response {
+		return web.HTML(page)
+	})
+	route.Get("/json", func(r *web.Request) *web.Response {
+		return web.JSON(map[string]bool{"ok": true})
+	})
+	route.Get("/work", func(r *web.Request) *web.Response {
+		return work(r, logger())
+	})
+	route.Get("/transaction", func(r *web.Request) *web.Response {
+		err := db.Transaction(r, func(ctx context.Context) error {
+			rows, err := db.From(ctx).QueryContext(ctx, "select 3")
+			if err != nil {
+				return err
+			}
+			return rows.Close()
+		})
+		if err != nil {
+			return web.Fail(err)
+		}
+		return web.NoContent()
+	})
+	route.Get("/stream", func(r *web.Request) *web.Response {
+		return web.Stream(func(w io.Writer) error {
+			time.Sleep(20 * time.Millisecond)
+			_, err := io.WriteString(w, "done")
+			return err
+		})
+	})
+	route.Get("/dashboard", func(r *web.Request) *web.Response {
+		return web.View("dashboard", map[string]any{"user": "Taylor", "password": "secret"})
+	}).Name("dashboard")
+	route.Get("/fail", func(r *web.Request) *web.Response {
+		return web.Fail(errors.New("the payment gateway timed out"))
+	})
+	route.Get("/redirect", func(r *web.Request) *web.Response {
+		return web.Redirect("/page")
+	})
+}
+
+func work(r *web.Request, logger *slog.Logger) *web.Response {
+	for range 2 {
+		rows, err := db.From(r).QueryContext(r, "select 1")
+		if err != nil {
+			return web.Fail(err)
+		}
+		rows.Close()
+	}
+	if err := cache.Put(r, "greeting", "hello", time.Minute); err != nil {
+		return web.Fail(err)
+	}
+	cache.Get[string](r, "greeting")
+	cache.Get[string](r, "missing")
+	logger.InfoContext(r, "Work started", "step", 1)
+	debugbar.Message(r, "billing", "Invoice sent")
+	debugbar.Dump(r, map[string]int{"orders": 3})
+	debugbar.Measure(r, "report", func(ctx context.Context) (int, error) {
+		time.Sleep(time.Millisecond)
+		return 0, nil
+	}, "rows", 42)
+	debugbar.Collect(r, "payments", map[string]string{"status": "paid"})
+
+	return web.JSON(map[string]bool{"done": true})
+}
+
+// recordOf reads the record that the bar stored for res.
+func recordOf(t testing.TB, client *laraveltest.Client, res *webtest.Response) debugbar.Record {
+	t.Helper()
+	id := res.Header.Get("X-Debugbar-Id")
+	if id == "" {
+		t.Fatalf("the response has no X-Debugbar-Id header")
+	}
+
+	return client.WithIP("127.0.0.1").Get("/_debugbar/requests/" + id).AssertOK().JSON[debugbar.Record]()
+}
