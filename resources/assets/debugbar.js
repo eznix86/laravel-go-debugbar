@@ -758,16 +758,14 @@
         `(--[^\\n]*|/\\*[\\s\\S]*?(?:\\*/|$))|('(?:[^']|'')*'?)|("(?:[^"]|"")*"?|\`[^\`]*\`?)|(\\$\\d+|\\?)|(\\b\\d+(?:\\.\\d+)?\\b)|(\\b(?:${sqlKeywords})\\b)`,
         'gi',
     );
-    const rustKeywords =
-        'as|async|await|break|const|continue|crate|dyn|else|enum|extern|false|fn|for|if|impl|in|let|loop|match|mod|move|mut|pub|ref|return|self|Self|static|struct|super|trait|true|type|unsafe|use|where|while|Some|None|Ok|Err';
-    const rustTokens = new RegExp(
+    const goKeywords =
+        'break|case|chan|const|continue|default|defer|else|fallthrough|for|func|go|goto|if|import|interface|map|package|range|return|select|struct|switch|type|var|true|false|nil|iota';
+    const goTokens = new RegExp(
         [
             '(//[^\\n]*|/\\*[\\s\\S]*?(?:\\*/|$))',
-            '(b?r##"[\\s\\S]*?"##|b?r#"[\\s\\S]*?"#|b?r"[^"]*"|b?"(?:[^"\\\\]|\\\\[\\s\\S])*"?|b?\'(?:[^\'\\\\\\n]|\\\\[^\\n]{1,9}?)\')',
-            '(#!?\\[[^\\]\\n]*\\]?)',
-            '(\\b[a-z_][a-z0-9_]*!(?=\\s*[(\\[{]))',
-            '(\\b0x[0-9a-fA-F_]+(?:[iu](?:8|16|32|64|128|size))?\\b|\\b\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d+)?(?:[iu](?:8|16|32|64|128|size)|f32|f64)?\\b)',
-            `(\\b(?:${rustKeywords})\\b)`,
+            '(`[^`]*`?|"(?:[^"\\\\\\n]|\\\\.)*"?|\'(?:[^\'\\\\\\n]|\\\\[^\\n]{1,9}?)\')',
+            '(\\b0[xX][0-9a-fA-F_]+\\b|\\b\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d+)?i?\\b)',
+            `(\\b(?:${goKeywords})\\b)`,
         ].join('|'),
         'g',
     );
@@ -793,9 +791,9 @@
         return paint(tokens(sql, sqlTokens, ['comment', 'string', 'ident', 'param', 'number', 'keyword']));
     }
 
-    function highlightRustLines(lines) {
+    function highlightGoLines(lines) {
         const result = [[]];
-        for (const [kind, text] of tokens(lines.join('\n'), rustTokens, ['comment', 'string', 'meta', 'macro', 'number', 'keyword'])) {
+        for (const [kind, text] of tokens(lines.join('\n'), goTokens, ['comment', 'string', 'number', 'keyword'])) {
             text.split('\n').forEach((part, index) => {
                 if (index) result.push([]);
                 if (part) result[result.length - 1].push([kind, part]);
@@ -1033,7 +1031,7 @@
 
     function codeSnippet(code, open) {
         const width = String(code.start_line + code.lines.length - 1).length;
-        const painted = highlightRustLines(code.lines);
+        const painted = highlightGoLines(code.lines);
         return `<details class="dbb-code" ${open ? 'open' : ''}>
             <summary>Code</summary>
             <pre>${code.lines
