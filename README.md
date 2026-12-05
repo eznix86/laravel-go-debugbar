@@ -8,8 +8,6 @@ A debug bar for Laravel for Go. It shows what each request and command did, righ
 
 ![The debug bar open on the Queries tab, over the Laravel welcome page](docs/screenshot.png)
 
-It is a port of [laravel-rust-debugbar](https://github.com/eznix86/laravel-rust-debugbar), with the same bar and the same settings.
-
 ## Installation
 
 Add the module. It needs Laravel for Go v0.2.0 or later:
@@ -156,7 +154,7 @@ func (SlowRequests) Collect(rec *debugbar.Record) (any, bool) {
 - Memory is the process's peak, not the request's own use.
 - There is no Redis tab. Laravel for Go does not log Redis commands.
 
-[FEATURES.md](FEATURES.md) lists every feature of the Rust package and its state here.
+[FEATURES.md](FEATURES.md) lists every feature and its state.
 
 ## License
 
