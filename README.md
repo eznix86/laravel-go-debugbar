@@ -4,7 +4,7 @@
 
 ![The Timeline tab, with cache, HTTP and view bars nested under the request](docs/timeline.png)
 
-A debug bar for Laravel for Go. It shows what each request and command did, right in your browser.
+A debug bar for Laravel for Go. It shows what each request, command and job did, right in your browser. You can also pin notes to elements of a page for an AI agent to act on.
 
 ![The debug bar open on the Queries tab, over the Laravel welcome page](docs/screenshot.png)
 
@@ -102,6 +102,8 @@ debugbar.New(func(cfg *debugbar.Config) {
 })
 ```
 
+A storage of your own keeps annotations only if it also implements `debugbar.AnnotationStorage`. Without it, the bar hides the Annotate button and the annotation commands stop with an error.
+
 ## Annotations
 
 Annotations let you point at a part of the page and tell an AI agent what to change.
@@ -122,7 +124,7 @@ Give the notes to an agent in one of these ways:
 - **Read once.** The agent runs `laravel debugbar:annotations`, then `laravel debugbar:annotations:resolve <id>` when a change is done.
 - **Watch.** The agent runs `laravel debugbar:annotations:watch` in the background. It prints each note as soon as you save it. The agent makes the change and resolves the note, and the marker leaves your page within a few seconds, with no reload.
 
-`laravel debugbar:skills` prints a skill file that teaches an agent this loop. The commands read the storage from another process, so they need file or database storage, not memory.
+`laravel debugbar:skills` prints a skill file that teaches an agent this loop. Save it where your agent reads skills, for example `.claude/skills/laravel-go-debugbar/SKILL.md`. The commands read the storage from another process, so they need file or database storage, not memory.
 
 ## Console
 
@@ -137,8 +139,6 @@ laravel debugbar:annotations:resolve 1733390000000001
 laravel debugbar:annotations:watch
 laravel debugbar:skills
 ```
-
-`debugbar:skills` prints a skill file that teaches an AI agent these commands. Save it where your agent reads skills, for example `.claude/skills/laravel-go-debugbar/SKILL.md`.
 
 Each command takes `--json` for machine-readable output, except `debugbar:clear`, `debugbar:skills` and `debugbar:annotations:resolve`.
 
@@ -181,6 +181,7 @@ func (SlowRequests) Collect(rec *debugbar.Record) (any, bool) {
 - The Views tab shows the view a handler rendered with `web.View`, with its data. For an Inertia page, it shows the default root view `app`.
 - Memory is the process's peak, not the request's own use.
 - There is no Redis tab. Laravel for Go does not log Redis commands.
+- Annotations find component files only in a framework's development build. Vue 2 is not supported.
 
 [FEATURES.md](FEATURES.md) lists every feature and its state.
 
