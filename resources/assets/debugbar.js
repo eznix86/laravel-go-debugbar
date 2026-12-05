@@ -9,6 +9,7 @@
     const docks = ['bottom', 'left', 'right'];
     const editors = { vscode: 'VS Code', cursor: 'Cursor', phpstorm: 'PhpStorm', zed: 'Zed', sublime: 'Sublime Text', none: 'None' };
     const levels = ['ERROR', 'WARN', 'INFO', 'DEBUG', 'TRACE'];
+    const annotationsOn = boot.features?.annotations === true;
     const minHeight = 120;
     const minWidth = 280;
     const activityTabs = { cache: 'Cache', redis: 'Redis', mail: 'Mail', views: 'Views', http: 'HTTP' };
@@ -42,6 +43,7 @@
         'dock-bottom': svg('<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 14h18"/>', 13),
         'dock-left': svg('<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M9 4v16"/>', 13),
         'dock-right': svg('<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M15 4v16"/>', 13),
+        annotate: svg('<path d="M4 5h16v11H9l-5 4z"/><path d="M12 8v5M9.5 10.5h5"/>', 13),
     };
 
     const state = {
@@ -84,6 +86,10 @@
         selected: null,
         menu: false,
         active: null,
+        annotations: [],
+        picking: false,
+        popup: null,
+        page: boot.id ?? 0,
     };
 
     const save = () =>
@@ -199,6 +205,7 @@
         if (record?.session) counts.session = null;
         if (state.logs) counts.logs = state.logs.lines.length;
         if (state.config) counts.config = null;
+        if (annotationsOn) counts.annotations = pendingCount();
         for (const kind of Object.keys(activityTabs)) {
             const count = record ? activity(record, kind).length : 0;
             if (count) counts[kind] = count;
@@ -209,7 +216,7 @@
         return counts;
     };
 
-    const baseTabLabels = { exceptions: 'Exceptions', inertia: 'Inertia', session: 'Session', logs: 'Logs', config: 'Config', ...activityTabs };
+    const baseTabLabels = { exceptions: 'Exceptions', inertia: 'Inertia', session: 'Session', logs: 'Logs', config: 'Config', annotations: 'Annotations', ...activityTabs };
     const tabLabels = new Proxy(baseTabLabels, {
         get: (labels, tab) => labels[tab] ?? (String(tab).startsWith('custom:') ? String(tab).slice(7) : undefined),
     });
@@ -228,6 +235,7 @@
         session: 'Sess',
         logs: 'Logs',
         config: 'Conf',
+        annotations: 'Notes',
     };
 
     const root = document.createElement('div');
@@ -247,6 +255,8 @@
         const response = await originalFetch(endpoint + id, { headers: { Accept: 'application/json' } });
         if (response.ok) state.records.set(id, await response.json());
         else state.records.set(id, { missing: response.status });
+        const tracked = state.records.get(id);
+        if (tracked?.inertia_component && id > state.page) state.page = id;
         render();
     }
 
@@ -286,6 +296,7 @@
         placeMenu();
         reserveSpace();
         markOverflow();
+        placeLayer();
     }
 
     function markOverflow() {
@@ -341,6 +352,9 @@
             )
             .join('');
         const minimize = `<button class="dbb-icon" data-view="minimized" aria-label="Minimize debugbar" title="Minimize">${icons.minimize}</button>`;
+        const annotate = annotationsOn
+            ? `<button class="dbb-icon" data-action="annotate" aria-pressed="${state.picking}" aria-label="Annotate" title="Annotate an element on the page">${icons.annotate}</button>`
+            : '';
 
         if (state.dock !== 'bottom' && !open) {
             root.innerHTML = `
@@ -349,6 +363,7 @@
                     ${tabs}
                     <div class="dbb-spacer"></div>
                     ${record ? `<span class="dbb-status ${statusOf(record)}" title="${escape(`${record.method} ${record.uri} / ${ms(record.duration_ms)}`)}">${record.status}</span>` : ''}
+                    ${annotate}
                     ${minimize}
                 </div>`;
             return;
@@ -357,11 +372,18 @@
         const collapseIcon = state.dock === 'bottom' ? (open ? icons.down : icons.up) : icons[state.dock];
         const select = picker(record);
         const controls = `
+            ${annotate}
             <button class="dbb-icon" data-action="settings" aria-pressed="${open && state.settings}" aria-label="Settings" title="Settings">${icons.settings}</button>
             <button class="dbb-icon" data-action="fullscreen" aria-pressed="${open && state.fullscreen}" aria-label="${state.fullscreen ? 'Exit full screen' : 'Full screen'}" title="${state.fullscreen ? 'Exit full screen' : 'Full screen'}">${state.fullscreen && open ? icons.shrink : icons.expand}</button>
             ${minimize}
             <button class="dbb-icon" data-view="${open ? 'collapsed' : 'open'}" aria-label="${open ? 'Collapse' : 'Expand'} debugbar">${collapseIcon}</button>`;
-        const content = state.settings ? settings() : record ? panel(record, activeTab) : `<p class="dbb-empty">${missingText(stored)}</p>`;
+        const content = state.settings
+            ? settings()
+            : activeTab === 'annotations'
+              ? annotationsPanel()
+              : record
+                ? panel(record, activeTab)
+                : `<p class="dbb-empty">${missingText(stored)}</p>`;
         const body = open
             ? `<div class="dbb-body" ${state.dock === 'bottom' && !state.fullscreen ? `style="height:${clampHeight(state.height)}px"` : ''}>${content}<div class="dbb-tip" role="tooltip" hidden></div></div>`
             : '';
@@ -1343,6 +1365,482 @@
         setTimeout(() => button.isConnected && (button.textContent = 'Copy'), 1200);
     }
 
+    const ignoredSelector = '#laravel-debugbar, #dbb-annotations';
+    const generatedClass = /[[\]:/()]|^(css|sc|jsx|svelte)-|^(?=.*\d)(?=.*[a-z])\w{7,}$/i;
+    const stableAttributes = ['data-testid', 'data-test', 'name', 'aria-label', 'role'];
+    const reactWrapper = /(Provider|Consumer|Context|Boundary)$|^(Anonymous|ForwardRef|Memo)$/;
+    const layer = { box: null, hover: null, label: '', key: '' };
+
+    const pendingCount = () => state.annotations.filter((item) => item.status === 'pending').length;
+
+    const orderedAnnotations = () => [
+        ...state.annotations.filter((item) => item.status === 'pending'),
+        ...state.annotations.filter((item) => item.status !== 'pending'),
+    ];
+
+    const annotationNumber = (item) => orderedAnnotations().indexOf(item) + 1;
+
+    const unique = (selector) => {
+        try {
+            return document.querySelectorAll(selector).length === 1;
+        } catch {
+            return false;
+        }
+    };
+
+    function segment(node) {
+        const tag = node.localName;
+        if (node.id && unique(`#${CSS.escape(node.id)}`)) return { text: `#${CSS.escape(node.id)}`, absolute: true };
+        const siblings = node.parentElement ? [...node.parentElement.children].filter((item) => item.localName === tag) : [node];
+        for (const name of stableAttributes) {
+            const value = node.getAttribute(name);
+            if (!value) continue;
+            const text = `${tag}[${name}="${CSS.escape(value)}"]`;
+            if (unique(text)) return { text, absolute: true };
+            if (siblings.filter((item) => item.getAttribute(name) === value).length === 1) return { text, absolute: false };
+        }
+        return { text: siblings.length > 1 ? `${tag}:nth-of-type(${siblings.indexOf(node) + 1})` : tag, absolute: false };
+    }
+
+    function selectorOf(element) {
+        if (element === document.documentElement) return 'html';
+        const parts = [];
+        for (let node = element; node && node !== document.documentElement; node = node.parentElement) {
+            const { text, absolute } = segment(node);
+            parts.unshift(text);
+            if (absolute || node === document.body || (parts.length >= 3 && unique(parts.join(' > ')))) break;
+        }
+        return parts.join(' > ');
+    }
+
+    const firstWord = (text) => text.split(' ')[0];
+
+    const textOf = (element) => (element.innerText ?? element.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+
+    function elementInfo(element) {
+        return {
+            tag: element.localName,
+            text: textOf(element),
+            id: element.id || null,
+            classes: [...element.classList].filter((name) => !generatedClass.test(name)).slice(0, 6),
+        };
+    }
+
+    const basename = (file) => String(file).split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
+
+    const userFile = (file) => typeof file === 'string' && file !== '' && !file.includes('node_modules');
+
+    function* ancestry(element) {
+        for (let node = element; node; node = node.parentElement) yield node;
+    }
+
+    function vueComponent(element) {
+        for (const node of ancestry(element)) {
+            if (!node.__vueParentComponent) continue;
+            for (let instance = node.__vueParentComponent; instance; instance = instance.parent) {
+                const type = instance.type;
+                if (userFile(type?.__file)) return { framework: 'vue', name: type.__name || type.name || basename(type.__file), file: type.__file };
+            }
+            return null;
+        }
+        return null;
+    }
+
+    function svelteComponent(element) {
+        for (const node of ancestry(element)) {
+            const file = node.__svelte_meta?.loc?.file;
+            if (userFile(file)) return { framework: 'svelte', name: basename(file), file };
+        }
+        return null;
+    }
+
+    const reactName = (type) =>
+        typeof type === 'function' ? type.displayName || type.name : type && typeof type === 'object' ? type.displayName || reactName(type.render) || reactName(type.type) : '';
+
+    function reactFiber(element) {
+        for (const node of ancestry(element)) {
+            const key = Object.keys(node).find((name) => name.startsWith('__reactFiber$') || name.startsWith('__reactInternalInstance$'));
+            if (key) return node[key];
+        }
+        return null;
+    }
+
+    const stackFrame = /^\s*(?:at\s+)?(?:([\w$.]+)\s*[@(]\s*)?\(?(https?:\/\/[^\s)]+?):\d+:\d+\)?\s*$/;
+
+    function reactStackComponent(element) {
+        for (let fiber = reactFiber(element); fiber; fiber = fiber.return) {
+            for (const line of fiber._debugStack?.stack?.split('\n') ?? []) {
+                const match = stackFrame.exec(line);
+                if (!match?.[1] || !userFile(match[2])) continue;
+                return { framework: 'react', name: match[1].split('.').pop(), file: new URL(match[2]).pathname };
+            }
+        }
+        return null;
+    }
+
+    function reactComponent(element) {
+        const fromStack = reactStackComponent(element);
+        if (fromStack) return fromStack;
+        for (let fiber = reactFiber(element); fiber; fiber = fiber.return) {
+            const name = reactName(fiber.type);
+            const file = fiber._debugSource?.fileName ?? null;
+            if (!name || reactWrapper.test(name) || (file && !userFile(file))) continue;
+            return { framework: 'react', name, file };
+        }
+        return null;
+    }
+
+    function componentOf(element) {
+        for (const adapter of [vueComponent, svelteComponent, reactComponent]) {
+            try {
+                const found = adapter(element);
+                if (found) return found;
+            } catch {}
+        }
+        return null;
+    }
+
+    function resolveElement(item) {
+        const { tag, text } = item.element ?? {};
+        const usable = (element) => element && !element.closest(ignoredSelector) && (!tag || element.localName === tag);
+        let found = null;
+        try {
+            found = document.querySelector(item.selector);
+        } catch {}
+        if (usable(found) && (!text || textOf(found) === text)) return found;
+        const anchor = item.selector.split(' > ')[0];
+        let scope = document;
+        try {
+            if (anchor.startsWith('#')) scope = document.querySelector(anchor) ?? document;
+        } catch {}
+        const same = tag && text ? [...scope.querySelectorAll(tag)].filter((element) => usable(element) && textOf(element) === text) : [];
+        if (same.length === 1) return same[0];
+        return usable(found) && firstWord(textOf(found)) === firstWord(text ?? '') ? found : null;
+    }
+
+    function annotationRequest(method, path = '', body = null) {
+        return originalFetch(`${prefix}/annotations${path}`, {
+            method,
+            headers: { Accept: 'application/json', 'X-XSRF-TOKEN': xsrfToken(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+            body: body ? JSON.stringify(body) : undefined,
+        }).catch(() => null);
+    }
+
+    let annotationsText = '';
+
+    async function loadAnnotations() {
+        const response = await annotationRequest('GET');
+        if (!response?.ok) return;
+        const text = await response.text();
+        if (text === annotationsText) return;
+        annotationsText = text;
+        state.annotations = JSON.parse(text);
+        render();
+    }
+
+    const refreshAnnotations = () => document.visibilityState === 'visible' && loadAnnotations();
+
+    async function writeAnnotation(method, id, body) {
+        const response = await annotationRequest(method, id ? `/${id}` : '', body);
+        if (response?.ok) await loadAnnotations();
+        return response;
+    }
+
+    async function copyLabelled(text, button) {
+        await navigator.clipboard.writeText(text);
+        const label = button.textContent;
+        button.textContent = 'Copied';
+        setTimeout(() => button.isConnected && (button.textContent = label), 1200);
+    }
+
+    async function annotationAction(button) {
+        const { action, id } = button.dataset;
+        const item = state.annotations.find((entry) => String(entry.id) === id);
+        if (action === 'annotate') return setPicking(!state.picking);
+        if (action === 'annotations-refresh') return loadAnnotations();
+        if (action === 'annotations-copy' || action === 'annotation-copy') {
+            const response = await annotationRequest('GET', `?format=markdown${action === 'annotation-copy' ? `&id=${id}` : ''}`);
+            if (response?.ok) copyLabelled(await response.text(), button);
+            return;
+        }
+        if (!item) return;
+        if (action === 'annotation-delete') return writeAnnotation('DELETE', id);
+        if (action === 'annotation-toggle') return writeAnnotation('PATCH', id, { status: item.status === 'pending' ? 'resolved' : 'pending' });
+    }
+
+    function annotationRow(item) {
+        const component = item.component?.name
+            ? `<div class="dbb-annotation-line">${escape(item.component.name)}${item.component.file ? ` ${source(item.component.file)}` : ''}</div>`
+            : '';
+        const files = [item.page_file, item.view_file].filter(Boolean).map((file) => `<div class="dbb-annotation-line">${source(file)}</div>`).join('');
+        const missing =
+            item.status === 'pending' && item.path === location.pathname && !resolveElement(item)
+                ? '<div class="dbb-annotation-line is-missing">The element is not on this page anymore.</div>'
+                : '';
+        return `<div class="dbb-annotation ${item.status === 'pending' ? '' : 'is-resolved'}">
+            <span class="dbb-annotation-number">${annotationNumber(item)}</span>
+            <div class="dbb-annotation-main">
+                <div class="dbb-annotation-note">${escape(item.note)}</div>
+                <div class="dbb-annotation-line"><code>${escape(item.path)}</code> <code>${escape(item.selector)}</code></div>
+                ${component}${files}${missing}
+            </div>
+            <div class="dbb-annotation-actions">
+                <button class="dbb-action is-small" data-action="annotation-toggle" data-id="${item.id}">${item.status === 'pending' ? 'Resolve' : 'Reopen'}</button>
+                <button class="dbb-action is-small" data-action="annotation-copy" data-id="${item.id}">Copy</button>
+                <button class="dbb-action is-small is-danger" data-action="annotation-delete" data-id="${item.id}">Delete</button>
+            </div>
+        </div>`;
+    }
+
+    function annotationsPanel() {
+        const pending = pendingCount();
+        const resolved = state.annotations.length - pending;
+        return `<div class="dbb-toolbar">
+                <span class="dbb-note">${pending} pending${resolved ? `, ${resolved} resolved` : ''}</span>
+                <div class="dbb-spacer"></div>
+                <button class="dbb-action is-small" data-action="annotations-copy" ${pending ? '' : 'disabled'}>Copy pending as markdown</button>
+                <button class="dbb-action is-small" data-action="annotations-refresh">Refresh</button>
+            </div>
+            ${
+                state.annotations.length
+                    ? `<div class="dbb-annotation-list">${orderedAnnotations().map(annotationRow).join('')}</div>`
+                    : '<p class="dbb-empty">No annotations yet. Press Annotate, then click an element on the page.</p>'
+            }`;
+    }
+
+    function area() {
+        const covered = state.view === 'minimized' ? 0 : state.dock === 'bottom' ? root.offsetHeight : root.offsetWidth;
+        return {
+            left: 8 + (state.dock === 'left' ? covered : 0),
+            right: window.innerWidth - 8 - (state.dock === 'right' ? covered : 0),
+            top: 8,
+            bottom: window.innerHeight - 8 - (state.dock === 'bottom' ? covered : 0),
+        };
+    }
+
+    const focusedElement = () => (state.picking ? layer.hover : state.popup?.target);
+
+    function placeBox() {
+        const { outline, label } = layer.box;
+        const element = focusedElement();
+        const rect = element?.isConnected ? element.getBoundingClientRect() : null;
+        outline.hidden = !rect;
+        label.hidden = !rect || !state.picking;
+        if (!rect) return;
+        Object.assign(outline.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+        label.textContent = layer.label;
+        const above = rect.top - label.offsetHeight - 4;
+        label.style.left = `${Math.min(Math.max(rect.left, 4), window.innerWidth - label.offsetWidth - 4)}px`;
+        label.style.top = `${above >= 4 ? above : rect.bottom + 4}px`;
+    }
+
+    function placePopup() {
+        const { popup } = layer.box;
+        const target = state.popup?.target;
+        if (!state.popup || popup.hidden || !target?.isConnected) return;
+        const rect = target.getBoundingClientRect();
+        const bounds = area();
+        const { offsetWidth: width, offsetHeight: height } = popup;
+        const below = rect.bottom + 8;
+        const top = below + height > bounds.bottom && rect.top - 8 - height >= bounds.top ? rect.top - 8 - height : below;
+        popup.style.left = `${Math.max(bounds.left, Math.min(rect.left, bounds.right - width))}px`;
+        popup.style.top = `${Math.max(bounds.top, Math.min(top, bounds.bottom - height))}px`;
+    }
+
+    function placePins() {
+        const bounds = area();
+        const shown = state.annotations
+            .filter((item) => item.status === 'pending' && item.path === location.pathname)
+            .map((item) => [item, resolveElement(item)])
+            .filter(([, element]) => element);
+        const key = shown.map(([item]) => `${item.id}:${annotationNumber(item)}`).join();
+        if (key !== layer.key) {
+            layer.key = key;
+            layer.box.pins.innerHTML = shown
+                .map(([item]) => `<button class="dbb-pin" data-pin="${item.id}" aria-label="Annotation ${annotationNumber(item)}" title="${escape(item.note)}">${annotationNumber(item)}</button>`)
+                .join('');
+        }
+        const targets = new Map(shown.map(([item, element]) => [String(item.id), element]));
+        for (const pin of layer.box.pins.children) {
+            const rect = targets.get(pin.dataset.pin).getBoundingClientRect();
+            pin.hidden = !rect.width || !rect.height || rect.bottom < 0 || rect.top > bounds.bottom || rect.right < bounds.left || rect.left > bounds.right;
+            pin.style.left = `${Math.min(rect.right, bounds.right)}px`;
+            pin.style.top = `${Math.max(rect.top, 0)}px`;
+        }
+    }
+
+    function placeLayer() {
+        if (!layer.box) return;
+        layer.box.root.dataset.mode = root.dataset.mode;
+        placeBox();
+        placePopup();
+        placePins();
+    }
+
+    function setPicking(on) {
+        state.picking = on;
+        layer.hover = null;
+        document.documentElement.classList.toggle('dbb-picking', on);
+        if (on) closePopup();
+        render();
+    }
+
+    function popupHtml(popup) {
+        const editing = popup.annotation !== null;
+        return `<code class="dbb-popup-selector" title="${escape(popup.selector)}">${escape(popup.selector)}</code>
+            <textarea class="dbb-popup-note" rows="4" placeholder="What should change here?" aria-label="Note">${escape(popup.annotation?.note ?? '')}</textarea>
+            <p class="dbb-popup-error" hidden></p>
+            <div class="dbb-popup-actions">
+                ${editing ? '<button class="dbb-popup-button is-danger" data-popup="delete">Delete</button><button class="dbb-popup-button" data-popup="resolve">Resolve</button>' : ''}
+                <span class="dbb-popup-spacer"></span>
+                <button class="dbb-popup-button" data-popup="cancel">Cancel</button>
+                <button class="dbb-popup-button is-primary" data-popup="save" title="Cmd or Ctrl + Enter">Save</button>
+            </div>`;
+    }
+
+    function openPopup(popup) {
+        state.popup = popup;
+        const { popup: node } = layer.box;
+        node.innerHTML = popupHtml(popup);
+        node.hidden = false;
+        placeLayer();
+        node.querySelector('textarea').focus({ preventScroll: true });
+    }
+
+    function closePopup() {
+        state.popup = null;
+        if (!layer.box) return;
+        layer.box.popup.hidden = true;
+        layer.box.popup.innerHTML = '';
+        placeBox();
+    }
+
+    function select(element) {
+        const selector = selectorOf(element);
+        state.picking = false;
+        document.documentElement.classList.remove('dbb-picking');
+        render();
+        openPopup({ annotation: null, target: element, selector, element: elementInfo(element), component: componentOf(element) });
+    }
+
+    function showPopupError(message) {
+        const error = layer.box.popup.querySelector('.dbb-popup-error');
+        error.textContent = message;
+        error.hidden = false;
+        placePopup();
+    }
+
+    async function savePopup() {
+        const popup = state.popup;
+        const note = layer.box.popup.querySelector('textarea').value.trim();
+        if (!popup || !note) return showPopupError('Write a note first.');
+        const response = popup.annotation
+            ? await writeAnnotation('PATCH', popup.annotation.id, { note })
+            : await writeAnnotation('POST', null, {
+                  note,
+                  url: location.href,
+                  path: location.pathname,
+                  selector: popup.selector,
+                  element: popup.element,
+                  request_id: state.page || 0,
+                  component: popup.component,
+              });
+        if (response?.ok) return closePopup();
+        const body = await response?.json().catch(() => null);
+        showPopupError(body?.message ?? 'The note was not saved.');
+    }
+
+    async function popupAction(action) {
+        if (action === 'cancel') return closePopup();
+        if (action === 'save') return savePopup();
+        const id = state.popup?.annotation?.id;
+        if (!id) return;
+        const response = action === 'delete' ? await writeAnnotation('DELETE', id) : await writeAnnotation('PATCH', id, { status: 'resolved' });
+        if (response?.ok) closePopup();
+        else showPopupError('The change was not saved.');
+    }
+
+    function swallowPick(event) {
+        if (!state.picking || !(event.target instanceof Element) || event.target.closest(ignoredSelector)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        if (event.type === 'click') select(event.target);
+    }
+
+    function hoverPick(event) {
+        if (!state.picking) return;
+        const element = event.target instanceof Element && !event.target.closest(ignoredSelector) ? event.target : null;
+        if (element !== layer.hover) {
+            layer.hover = element;
+            layer.label = element ? `${element.localName} ${selectorOf(element)}` : '';
+        }
+        placeBox();
+    }
+
+    function startAnnotations() {
+        const node = document.createElement('div');
+        node.id = 'dbb-annotations';
+        node.innerHTML =
+            '<div class="dbb-outline" hidden></div><div class="dbb-outline-label" hidden></div><div class="dbb-pins"></div><div class="dbb-popup" role="dialog" aria-label="Annotation" hidden></div>';
+        document.body.appendChild(node);
+        layer.box = {
+            root: node,
+            outline: node.querySelector('.dbb-outline'),
+            label: node.querySelector('.dbb-outline-label'),
+            pins: node.querySelector('.dbb-pins'),
+            popup: node.querySelector('.dbb-popup'),
+        };
+
+        node.addEventListener('click', (event) => {
+            const pin = event.target.closest('[data-pin]');
+            if (pin) {
+                const item = state.annotations.find((entry) => String(entry.id) === pin.dataset.pin);
+                const target = item && resolveElement(item);
+                if (target) openPopup({ annotation: item, target, selector: item.selector });
+                return;
+            }
+            const button = event.target.closest('[data-popup]');
+            if (button) popupAction(button.dataset.popup);
+        });
+
+        node.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && event.target.matches('textarea')) {
+                event.preventDefault();
+                savePopup();
+            }
+        });
+
+        for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) window.addEventListener(type, swallowPick, true);
+        window.addEventListener('pointermove', hoverPick, true);
+
+        window.addEventListener(
+            'keydown',
+            (event) => {
+                if (event.key !== 'Escape' || !(state.picking || state.popup)) return;
+                if (state.picking) setPicking(false);
+                else closePopup();
+                event.stopPropagation();
+            },
+            true,
+        );
+
+        let frame = 0;
+        const schedule = () => {
+            cancelAnimationFrame(frame);
+            frame = requestAnimationFrame(placeLayer);
+        };
+        window.addEventListener('scroll', schedule, true);
+        window.addEventListener('resize', schedule);
+        window.addEventListener('popstate', () => requestAnimationFrame(loadAnnotations));
+        document.addEventListener('inertia:finish', () => requestAnimationFrame(loadAnnotations));
+        setInterval(() => document.visibilityState === 'visible' && placeLayer(), 1000);
+        window.addEventListener('focus', refreshAnnotations);
+        document.addEventListener('visibilitychange', refreshAnnotations);
+        setInterval(() => pendingCount() > 0 && refreshAnnotations(), 3000);
+        loadAnnotations();
+    }
+
     root.addEventListener('click', (event) => {
         const option = event.target.closest('[data-request]');
         if (option) return choose(Number(option.dataset.request));
@@ -1357,6 +1855,7 @@
             root.dataset.dragged = '';
             return;
         }
+        if (target.dataset.action?.startsWith('annotation') || target.dataset.action === 'annotate') return annotationAction(target);
         if (target.dataset.action === 'picker') return state.menu ? closeMenu(true) : openMenu();
         if (target.dataset.action === 'copy') return copy(target);
         if (target.dataset.action === 'explain') return runExplain(Number(target.dataset.index));
@@ -1390,6 +1889,7 @@
             state.view = state.view === 'open' && !state.settings && state.tab === target.dataset.tab ? 'collapsed' : 'open';
             state.tab = target.dataset.tab;
             state.settings = false;
+            if (state.tab === 'annotations') loadAnnotations();
         }
         save();
         render();
@@ -1496,6 +1996,7 @@
 
     setInterval(poll, 2000);
 
+    if (annotationsOn) startAnnotations();
     for (const id of stacked) track(id);
     track(boot.id, true);
     loadExtra('logs');

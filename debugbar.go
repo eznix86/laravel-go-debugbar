@@ -26,6 +26,9 @@ import (
 //go:embed resources/assets
 var assets embed.FS
 
+//go:embed resources/SKILL.md
+var skill string
+
 // Debugbar is the debug bar. Install it with laravel.Options.Packages.
 type Debugbar struct {
 	configure []func(cfg *Config)
@@ -77,7 +80,7 @@ func (d *Debugbar) Register(app *laravel.Registrar) error {
 	if d.cfg.StorageDriver == "database" {
 		app.Migrations(migrations.All...)
 	}
-	app.Commands(&FindCommand{bar: d}, &GetCommand{bar: d}, &QueriesCommand{bar: d}, &ClearCommand{bar: d})
+	app.Commands(d.commands()...)
 	if !d.cfg.Enabled && !d.cfg.ForceAllowEnable {
 		return nil
 	}
@@ -97,6 +100,14 @@ func (d *Debugbar) Register(app *laravel.Registrar) error {
 	app.Listeners(laravel.Listen(d.finishJob))
 
 	return nil
+}
+
+func (d *Debugbar) commands() []laravel.Command {
+	return []laravel.Command{
+		&FindCommand{bar: d}, &GetCommand{bar: d}, &QueriesCommand{bar: d}, &ClearCommand{bar: d},
+		&AnnotationsCommand{bar: d}, &ResolveAnnotationCommand{bar: d}, &WatchAnnotationsCommand{bar: d},
+		&SkillsCommand{},
+	}
 }
 
 func (d *Debugbar) storage() (Storage, error) {
@@ -132,6 +143,10 @@ func (d *Debugbar) routes(route *routing.Router, _ *config.Config) {
 		route.Delete("/cache", d.forgetCache).Name("debugbar.cache.forget")
 		route.Get("/logs", d.logs).Name("debugbar.logs")
 		route.Get("/config", d.configValues).Name("debugbar.config")
+		route.Get("/annotations", d.annotationIndex).Name("debugbar.annotations")
+		route.Post("/annotations", d.annotationCreate).Name("debugbar.annotations.store")
+		route.Patch("/annotations/{id}", d.annotationUpdate).Name("debugbar.annotations.update")
+		route.Delete("/annotations/{id}", d.annotationDestroy).Name("debugbar.annotations.destroy")
 	})
 	route.Get("/__clockwork/{id}", d.clockwork).Name("debugbar.clockwork")
 }

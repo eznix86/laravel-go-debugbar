@@ -7,6 +7,7 @@ Status:
 - **done**: works in this package.
 - **partial**: works, but with less detail than it could have.
 - **blocked**: Laravel for Go does not give a package the data. It needs a framework change.
+- **planned**: not built yet. The note says what to build.
 
 The Issue column links the issue that tracks the missing part.
 
@@ -119,3 +120,28 @@ The Issue column links the issue that tracks the missing part.
 | Custom storage | done | `Config.Storage`, any `debugbar.Storage` | |
 | Auto-prune | done | `DEBUGBAR_HISTORY`, `DEBUGBAR_HISTORY_HOURS` | |
 | `debugbar:find`, `debugbar:get`, `debugbar:queries`, `debugbar:clear` | done | `--json` on each but `clear` | |
+
+## Annotations
+
+Click an element on the page, write a note, and give it to an AI agent. Built into `debugbar.js`: plain JS, no Vite, no new dependency.
+
+| Feature | Status | Note | Issue |
+| --- | --- | --- | --- |
+| Annotate button and element picker | done | hover highlights the element, click opens the note, Escape leaves | |
+| CSS selector of the clicked element | done | id, then stable attributes, then `nth-of-type` | |
+| Note popup and markers | done | numbered markers on pending annotations of the current page; a marker reopens its note to edit, resolve or delete; a marker follows its element by text when the page changes, and the tab says when the element is gone | |
+| Annotation API | done | `GET`, `POST`, `PATCH`, `DELETE` on `/_debugbar/annotations`, local and private IPs only, like the history | |
+| Annotation store | done | file, memory and database storage, through `debugbar.AnnotationStorage`; clearing the history keeps them; file storage locks the file, so the server and the CLI never lose a save | |
+| Request ID of the clicked page | done | the latest Inertia visit, else the page load | |
+| Page file from the request | done | Go view: `resources/views/<name>.html`; Inertia: `resources/js/pages/<Component>.*` | |
+| Vue component file | done | Vue dev build | |
+| React component file | done | React dev build: the file from the fiber's debug stack (React 19) or `_debugSource` (React 18) | |
+| Svelte component file | done | Svelte dev build | |
+| Annotations tab | done | list, resolve, reopen, copy, delete | |
+| Copy as markdown | done | one annotation or all pending ones, the same text as the CLI | |
+| `debugbar:annotations` | done | pending annotations as markdown, `--all` adds resolved ones, `--json` for JSON | |
+| `debugbar:annotations:resolve <id>` | done | `all` resolves every pending one | |
+| Live markers | done | the bar fetches the annotations when the tab comes back into view, and every 3 seconds while one is pending, so a resolve from the CLI removes its marker without a reload | |
+| `debugbar:annotations:watch` | done | prints the pending annotations, then each new one as it is saved, until stopped; `--json` gives one line per annotation, `--interval` sets how often it reads | |
+| `debugbar:skills` | done | prints a skill file that teaches an agent every command, and to keep the watcher running in the background | |
+| Screenshot of the element | planned | `getDisplayMedia` asks for permission on each capture | |

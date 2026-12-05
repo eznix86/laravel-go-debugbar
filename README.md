@@ -13,7 +13,7 @@ A debug bar for Laravel for Go. It shows what each request and command did, righ
 Add the module. It needs Laravel for Go v0.2.0 or later:
 
 ```shell
-go get github.com/eznix86/laravel-go-debugbar@v0.1.0
+go get github.com/eznix86/laravel-go-debugbar@v0.2.0
 ```
 
 List the package in `bootstrap/app.go`:
@@ -84,7 +84,7 @@ The bar shows when `APP_DEBUG=true` and `APP_ENV` is not `production` or `testin
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `DEBUGBAR_STORAGE` | `file` | Where records are kept: `file`, `memory` or `database`. File and database storage keep records across restarts and let commands add theirs. `database` adds a migration for the `debugbar_records` table, so run `laravel migrate` after you turn it on. |
+| `DEBUGBAR_STORAGE` | `file` | Where records are kept: `file`, `memory` or `database`. File and database storage keep records across restarts and let commands add theirs. `database` adds migrations for the `debugbar_records` and `debugbar_annotations` tables, so run `laravel migrate` after you turn it on. |
 | `DEBUGBAR_STORAGE_PATH` | `storage/debugbar` | The folder for file storage. |
 | `DEBUGBAR_HISTORY` | `50` | How many records are kept. Older ones are deleted. |
 | `DEBUGBAR_HISTORY_HOURS` | `24` | Records older than this are deleted. `0` keeps them until the count limit removes them. |
@@ -102,6 +102,28 @@ debugbar.New(func(cfg *debugbar.Config) {
 })
 ```
 
+## Annotations
+
+Annotations let you point at a part of the page and tell an AI agent what to change.
+
+1. Press the Annotate button in the bar. Move the pointer over the page: the element under it is outlined.
+2. Click an element, write a note, and save it. Press Escape to stop.
+3. A numbered marker shows on the element. Click it to edit the note, resolve it or delete it. The Annotations tab lists every note.
+
+Each note keeps the element's selector, the page and its debugbar record, and the files that drew it:
+
+- a page rendered with `web.View`: its view file, such as `resources/views/home.html`;
+- an Inertia page: its page file, such as `resources/js/pages/Users/Index.tsx`;
+- a Vue, React or Svelte component: its name and file, read from the framework's development build.
+
+Give the notes to an agent in one of these ways:
+
+- **Copy.** "Copy pending as markdown" in the Annotations tab, or Copy on one note.
+- **Read once.** The agent runs `laravel debugbar:annotations`, then `laravel debugbar:annotations:resolve <id>` when a change is done.
+- **Watch.** The agent runs `laravel debugbar:annotations:watch` in the background. It prints each note as soon as you save it. The agent makes the change and resolves the note, and the marker leaves your page within a few seconds, with no reload.
+
+`laravel debugbar:skills` prints a skill file that teaches an agent this loop. The commands read the storage from another process, so they need file or database storage, not memory.
+
 ## Console
 
 ```shell
@@ -110,9 +132,15 @@ laravel debugbar:find --issues
 laravel debugbar:get latest
 laravel debugbar:queries latest --explain
 laravel debugbar:clear
+laravel debugbar:annotations
+laravel debugbar:annotations:resolve 1733390000000001
+laravel debugbar:annotations:watch
+laravel debugbar:skills
 ```
 
-Each command takes `--json` for machine-readable output, except `debugbar:clear`.
+`debugbar:skills` prints a skill file that teaches an AI agent these commands. Save it where your agent reads skills, for example `.claude/skills/laravel-go-debugbar/SKILL.md`.
+
+Each command takes `--json` for machine-readable output, except `debugbar:clear`, `debugbar:skills` and `debugbar:annotations:resolve`.
 
 ## In your code
 
