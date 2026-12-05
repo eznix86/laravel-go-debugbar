@@ -84,6 +84,9 @@ func hostRoutes(route *routing.Router, logger func() *slog.Logger) {
 	route.Get("/dashboard", func(r *web.Request) *web.Response {
 		return web.View("dashboard", map[string]any{"user": "Taylor", "password": "secret"})
 	}).Name("dashboard")
+	route.Get("/users", func(r *web.Request) *web.Response {
+		return web.JSON(map[string]any{"component": "Users/Index", "props": map[string]any{}}).WithHeader("X-Inertia", "true")
+	})
 	route.Get("/fail", func(r *web.Request) *web.Response {
 		return web.Fail(errors.New("the payment gateway timed out"))
 	})

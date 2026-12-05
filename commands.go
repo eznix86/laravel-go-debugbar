@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -263,6 +264,189 @@ func (cl *ClearCommand) Run(ctx context.Context, c *console.Console) error {
 	c.Info("The debugbar's stored records are deleted.")
 
 	return nil
+}
+
+// AnnotationsCommand lists the notes that developers pinned to the page.
+type AnnotationsCommand struct {
+	bar  *Debugbar
+	all  bool
+	json bool
+}
+
+func (*AnnotationsCommand) Name() string { return "debugbar:annotations" }
+func (*AnnotationsCommand) Description() string {
+	return "Show the pending annotations as markdown, so an agent can act on them"
+}
+
+func (a *AnnotationsCommand) Flags(flags *flag.FlagSet) {
+	flags.BoolVar(&a.all, "all", false, "Include the resolved annotations")
+	flags.BoolVar(&a.json, "json", false, "Print the annotations as JSON")
+}
+
+func (a *AnnotationsCommand) Run(ctx context.Context, c *console.Console) error {
+	store, err := a.bar.annotationsOf()
+	if err != nil {
+		return err
+	}
+	annotations, err := store.Annotations(ctx)
+	if err != nil {
+		return err
+	}
+	if !a.all {
+		annotations = pendingAnnotations(annotations)
+	}
+	if a.json {
+		return printJSON(c, orEmpty(annotations))
+	}
+	if len(annotations) == 0 {
+		c.Info("There are no pending annotations.")
+		return nil
+	}
+	c.Line(strings.TrimRight(annotationsMarkdown(annotations), "\n"))
+
+	return nil
+}
+
+// ResolveAnnotationCommand marks annotations as resolved.
+type ResolveAnnotationCommand struct {
+	bar *Debugbar
+}
+
+func (*ResolveAnnotationCommand) Name() string { return "debugbar:annotations:resolve" }
+func (*ResolveAnnotationCommand) Description() string {
+	return "Mark one annotation, or all pending ones, as resolved"
+}
+
+func (*ResolveAnnotationCommand) Arguments() []laravel.Argument {
+	return []laravel.Argument{{Name: "ID", Description: "The annotation's ID, or all", Required: true}}
+}
+
+func (r *ResolveAnnotationCommand) Run(ctx context.Context, c *console.Console) error {
+	store, err := r.bar.annotationsOf()
+	if err != nil {
+		return err
+	}
+	annotations, err := store.Annotations(ctx)
+	if err != nil {
+		return err
+	}
+	target := c.Args[0]
+	resolved := 0
+	for _, annotation := range annotations {
+		if target != "all" && strconv.FormatUint(annotation.ID, 10) != target {
+			continue
+		}
+		if annotation.Status == AnnotationResolved {
+			continue
+		}
+		setAnnotationStatus(&annotation, AnnotationResolved)
+		if err := store.SaveAnnotation(ctx, &annotation); err != nil {
+			return err
+		}
+		resolved++
+	}
+	if target != "all" && !slices.ContainsFunc(annotations, func(a Annotation) bool { return strconv.FormatUint(a.ID, 10) == target }) {
+		return &console.ExitError{Code: 1, Err: fmt.Errorf("the debugbar has no annotation %q", target)}
+	}
+	noun := "annotations"
+	if resolved == 1 {
+		noun = "annotation"
+	}
+	c.Info(fmt.Sprintf("%d %s resolved.", resolved, noun))
+
+	return nil
+}
+
+// WatchAnnotationsCommand prints each pending annotation once, as soon as it is saved.
+type WatchAnnotationsCommand struct {
+	bar      *Debugbar
+	interval time.Duration
+	json     bool
+}
+
+func (*WatchAnnotationsCommand) Name() string { return "debugbar:annotations:watch" }
+func (*WatchAnnotationsCommand) Description() string {
+	return "Print the pending annotations, then each new one as it is saved, until stopped"
+}
+
+func (w *WatchAnnotationsCommand) Flags(flags *flag.FlagSet) {
+	flags.DurationVar(&w.interval, "interval", time.Second, "How often to read the annotations")
+	flags.BoolVar(&w.json, "json", false, "Print one JSON object per line instead of markdown")
+}
+
+func (*WatchAnnotationsCommand) Signals() []os.Signal { return []os.Signal{os.Interrupt} }
+
+func (w *WatchAnnotationsCommand) Run(ctx context.Context, c *console.Console) error {
+	if w.interval <= 0 {
+		return &console.ExitError{Code: 1, Err: fmt.Errorf("--interval must be more than zero")}
+	}
+	store, err := w.bar.annotationsOf()
+	if err != nil {
+		return err
+	}
+	printed := map[uint64]bool{}
+	count := 0
+	show := func() error {
+		annotations, err := store.Annotations(ctx)
+		if err != nil {
+			return err
+		}
+		for _, annotation := range unseenPending(printed, annotations) {
+			count++
+			if !w.json {
+				c.Line(annotation.markdown(count))
+				continue
+			}
+			encoded, err := json.Marshal(annotation)
+			if err != nil {
+				return err
+			}
+			c.Line(string(encoded))
+		}
+		return nil
+	}
+
+	c.Info("Watching for annotations. Press Ctrl+C to stop.")
+	if err := show(); err != nil {
+		return err
+	}
+	ticker := time.NewTicker(w.interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-c.Signals:
+			return nil
+		case <-ticker.C:
+			if err := show(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// SkillsCommand prints a skill file that teaches an AI agent the debugbar's commands.
+type SkillsCommand struct{}
+
+func (*SkillsCommand) Name() string { return "debugbar:skills" }
+func (*SkillsCommand) Description() string {
+	return "Print a skill file that teaches an AI agent how to use the debugbar"
+}
+
+func (*SkillsCommand) Run(_ context.Context, c *console.Console) error {
+	c.Line(strings.TrimRight(skill, "\n"))
+
+	return nil
+}
+
+func (d *Debugbar) annotationsOf() (AnnotationStorage, error) {
+	store := d.history.annotations()
+	if store == nil {
+		return nil, &console.ExitError{Code: 1, Err: fmt.Errorf("the configured storage does not keep annotations")}
+	}
+
+	return store, nil
 }
 
 func (d *Debugbar) lookup(ctx context.Context, id string) (*Record, error) {

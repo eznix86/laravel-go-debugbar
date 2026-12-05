@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -28,8 +30,32 @@ type Storage interface {
 
 // MemoryStorage keeps records in the process. They are lost on restart.
 type MemoryStorage struct {
-	mu      sync.Mutex
-	records []*Record
+	mu          sync.Mutex
+	records     []*Record
+	annotations []Annotation
+}
+
+func (m *MemoryStorage) SaveAnnotation(_ context.Context, annotation *Annotation) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.annotations = sortAnnotations(upsertAnnotation(m.annotations, *annotation))
+
+	return nil
+}
+
+func (m *MemoryStorage) Annotations(_ context.Context) ([]Annotation, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return slices.Clone(m.annotations), nil
+}
+
+func (m *MemoryStorage) DeleteAnnotation(_ context.Context, id uint64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.annotations = slices.DeleteFunc(m.annotations, func(a Annotation) bool { return a.ID == id })
+
+	return nil
 }
 
 func (m *MemoryStorage) Save(_ context.Context, rec *Record) error {
@@ -172,8 +198,108 @@ func (f *FileStorage) Summaries(_ context.Context) ([]Summary, error) {
 func (f *FileStorage) Clear(_ context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	entries, err := os.ReadDir(f.Directory)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "annotations") {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(f.Directory, entry.Name())); err != nil {
+			return err
+		}
+	}
 
-	return os.RemoveAll(f.Directory)
+	return nil
+}
+
+func (f *FileStorage) changeAnnotations(change func([]Annotation) []Annotation) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := os.MkdirAll(f.Directory, 0o755); err != nil {
+		return err
+	}
+	lock, err := lockFile(filepath.Join(f.Directory, "annotations.lock"))
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	annotations, err := f.readAnnotations()
+	if err != nil {
+		return err
+	}
+
+	return f.writeAnnotations(change(annotations))
+}
+
+func (f *FileStorage) annotationsFile() string {
+	return filepath.Join(f.Directory, "annotations.json")
+}
+
+func (f *FileStorage) readAnnotations() ([]Annotation, error) {
+	encoded, err := os.ReadFile(f.annotationsFile())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var annotations []Annotation
+	if err := json.Unmarshal(encoded, &annotations); err != nil {
+		return nil, fmt.Errorf("%s is not valid JSON: %w", f.annotationsFile(), err)
+	}
+
+	return annotations, nil
+}
+
+func (f *FileStorage) writeAnnotations(annotations []Annotation) error {
+	if err := os.MkdirAll(f.Directory, 0o755); err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(annotations)
+	if err != nil {
+		return err
+	}
+	temporary, err := os.CreateTemp(f.Directory, "annotations-*.tmp")
+	if err != nil {
+		return err
+	}
+	_, err = temporary.Write(encoded)
+	if err = errors.Join(err, temporary.Close()); err == nil {
+		err = os.Chmod(temporary.Name(), 0o644)
+	}
+	if err == nil {
+		err = os.Rename(temporary.Name(), f.annotationsFile())
+	}
+	if err != nil {
+		os.Remove(temporary.Name())
+	}
+
+	return err
+}
+
+func (f *FileStorage) SaveAnnotation(_ context.Context, annotation *Annotation) error {
+	return f.changeAnnotations(func(annotations []Annotation) []Annotation {
+		return sortAnnotations(upsertAnnotation(annotations, *annotation))
+	})
+}
+
+func (f *FileStorage) Annotations(_ context.Context) ([]Annotation, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	annotations, err := f.readAnnotations()
+
+	return sortAnnotations(annotations), err
+}
+
+func (f *FileStorage) DeleteAnnotation(_ context.Context, id uint64) error {
+	return f.changeAnnotations(func(annotations []Annotation) []Annotation {
+		return slices.DeleteFunc(annotations, func(a Annotation) bool { return a.ID == id })
+	})
 }
 
 func (f *FileStorage) Prune(_ context.Context, keep int, oldest uint64) error {

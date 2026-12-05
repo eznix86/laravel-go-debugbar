@@ -379,6 +379,7 @@ func (d *Debugbar) inject(r *web.Request, res *web.Response, id uint64, stacked 
 			"explain":          d.cfg.Explain,
 			"query_result":     d.cfg.ShowQueryResult,
 			"timeline_queries": d.cfg.TimelineQueries,
+			"annotations":      d.history.annotations() != nil,
 		},
 	})
 	if err != nil {

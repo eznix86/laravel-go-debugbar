@@ -1871,3 +1871,254 @@
         transition: none;
     }
 }
+
+#dbb-annotations {
+    --dbb-surface: #fdfdfc;
+    --dbb-raised: #f9f9f8;
+    --dbb-hover: #f1f0ef;
+    --dbb-hairline: #dad9d6;
+    --dbb-muted: #63635e;
+    --dbb-ink: #21201c;
+    --dbb-accent: #f53003;
+    --dbb-error: oklch(57.7% 0.245 27.325);
+    --dbb-shadow: 0 0 0 1px rgb(0 0 0 / 0.08), 0 2px 4px rgb(0 0 0 / 0.04), 0 8px 24px rgb(0 0 0 / 0.12);
+    --dbb-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
+    --dbb-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    position: fixed;
+    inset: 0;
+    z-index: 2147482999;
+    font: 12px/18px var(--dbb-sans);
+    letter-spacing: -0.01em;
+    color: var(--dbb-ink);
+    color-scheme: light;
+    pointer-events: none;
+}
+
+#dbb-annotations [hidden] {
+    display: none !important;
+}
+
+#dbb-annotations[data-mode='dark'] {
+    --dbb-surface: #191918;
+    --dbb-raised: #222221;
+    --dbb-hover: #2a2a28;
+    --dbb-hairline: #2a2a28;
+    --dbb-muted: #b5b3ad;
+    --dbb-ink: #eeeeec;
+    --dbb-error: oklch(70.4% 0.191 22.216);
+    --dbb-shadow: 0 0 0 1px rgb(255 255 255 / 0.08), 0 2px 4px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.6);
+
+    color-scheme: dark;
+}
+
+html.dbb-picking,
+html.dbb-picking :not(#laravel-debugbar):not(#laravel-debugbar *):not(#dbb-annotations *) {
+    cursor: crosshair !important;
+}
+
+#dbb-annotations .dbb-outline {
+    position: fixed;
+    box-sizing: border-box;
+    background: rgb(245 48 3 / 0.1);
+    outline: 2px solid var(--dbb-accent);
+    outline-offset: -1px;
+    pointer-events: none;
+}
+
+#dbb-annotations .dbb-outline-label {
+    position: fixed;
+    max-width: min(480px, calc(100vw - 8px));
+    padding: 1px 6px;
+    overflow: hidden;
+    font: 11px/16px var(--dbb-mono);
+    letter-spacing: 0;
+    color: #fff;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    background: var(--dbb-accent);
+    border-radius: 4px;
+    pointer-events: none;
+}
+
+#dbb-annotations [hidden] {
+    display: none;
+}
+
+#dbb-annotations .dbb-pin {
+    position: fixed;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    font: 600 10px/1 var(--dbb-sans);
+    color: #fff;
+    background: var(--dbb-accent);
+    border: 0;
+    border-radius: 999px;
+    box-shadow: 0 0 0 2px var(--dbb-surface), 0 1px 4px rgb(0 0 0 / 0.3);
+    cursor: pointer;
+    translate: -50% -50%;
+    pointer-events: auto;
+}
+
+#dbb-annotations .dbb-pin:active {
+    scale: 0.94;
+}
+
+#dbb-annotations .dbb-popup {
+    position: fixed;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    box-sizing: border-box;
+    width: 320px;
+    max-width: calc(100vw - 16px);
+    padding: 10px;
+    background: var(--dbb-surface);
+    border-radius: 8px;
+    box-shadow: var(--dbb-shadow);
+    pointer-events: auto;
+}
+
+#dbb-annotations .dbb-popup-selector {
+    overflow: hidden;
+    font: 11px/16px var(--dbb-mono);
+    letter-spacing: 0;
+    color: var(--dbb-muted);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+#dbb-annotations .dbb-popup-note {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 6px 8px;
+    font: inherit;
+    color: inherit;
+    resize: vertical;
+    background: var(--dbb-raised);
+    border: 1px solid var(--dbb-hairline);
+    border-radius: 6px;
+    outline: 0;
+}
+
+#dbb-annotations .dbb-popup-note:focus-visible {
+    border-color: var(--dbb-accent);
+}
+
+#dbb-annotations .dbb-popup-error {
+    margin: 0;
+    color: var(--dbb-error);
+}
+
+#dbb-annotations .dbb-popup-actions {
+    display: flex;
+    gap: 6px;
+}
+
+#dbb-annotations .dbb-popup-spacer {
+    flex: 1;
+}
+
+#dbb-annotations .dbb-popup-button {
+    height: 24px;
+    padding: 0 10px;
+    font: inherit;
+    color: var(--dbb-muted);
+    background: none;
+    border: 0;
+    border-radius: 6px;
+    box-shadow: inset 0 0 0 1px var(--dbb-hairline);
+    cursor: pointer;
+}
+
+#dbb-annotations .dbb-popup-button:hover {
+    background: var(--dbb-hover);
+}
+
+#dbb-annotations .dbb-popup-button:active {
+    scale: 0.96;
+}
+
+#dbb-annotations .dbb-popup-button.is-primary {
+    color: #fff;
+    background: var(--dbb-accent);
+    box-shadow: none;
+}
+
+#dbb-annotations .dbb-popup-button.is-danger {
+    color: var(--dbb-error);
+    box-shadow: inset 0 0 0 1px var(--dbb-error);
+}
+
+#laravel-debugbar .dbb-annotation-list {
+    display: flex;
+    flex-direction: column;
+}
+
+#laravel-debugbar .dbb-annotation {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--dbb-rule);
+}
+
+#laravel-debugbar .dbb-annotation.is-resolved {
+    opacity: 0.55;
+}
+
+#laravel-debugbar .dbb-annotation-number {
+    flex: none;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    font: 600 10px/18px var(--dbb-sans);
+    text-align: center;
+    color: #fff;
+    background: var(--dbb-accent);
+    border-radius: 999px;
+}
+
+#laravel-debugbar .dbb-annotation.is-resolved .dbb-annotation-number {
+    background: var(--dbb-subtle);
+}
+
+#laravel-debugbar .dbb-annotation-main {
+    flex: 1;
+    min-width: 0;
+}
+
+#laravel-debugbar .dbb-annotation-note {
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--dbb-ink);
+}
+
+#laravel-debugbar .dbb-annotation-line {
+    overflow: hidden;
+    font: 11px/18px var(--dbb-mono);
+    letter-spacing: 0;
+    color: var(--dbb-faint);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#laravel-debugbar .dbb-annotation-line.is-missing {
+    font-family: var(--dbb-sans);
+    color: var(--dbb-warning);
+}
+
+#laravel-debugbar .dbb-annotation-actions {
+    display: flex;
+    flex: none;
+    gap: 4px;
+}
+
+#laravel-debugbar .dbb-action[disabled] {
+    opacity: 0.5;
+    pointer-events: none;
+}
