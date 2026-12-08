@@ -45,8 +45,8 @@ The bar shows when `APP_DEBUG=true` and `APP_ENV` is not `production` or `testin
 | `DEBUGBAR_EXCEPT` | empty | Paths that are never recorded, separated by commas. `*` matches anything, as in `/horizon*`. |
 | `DEBUGBAR_EDITOR` | `vscode` | The editor that file links open: `vscode`, `cursor`, `phpstorm`, `zed`, `sublime` or `none`. |
 | `DEBUGBAR_REMOTE_SITES_PATH`, `DEBUGBAR_LOCAL_SITES_PATH` | unset | Maps the application's path in a container or VM to the path on your machine, for editor links. |
-| `DEBUGBAR_SERVER_TIMING` | `false` | Adds a `Server-Timing` header with the request and database time. |
-| `DEBUGBAR_CLOCKWORK` | `false` | Adds Clockwork headers and serves `/__clockwork/{id}` for the Clockwork browser extension. |
+| `DEBUGBAR_SERVER_TIMING` | `true` | Adds a `Server-Timing` header with the request and database time. |
+| `DEBUGBAR_CLOCKWORK` | `true` | Adds Clockwork headers and serves `/__clockwork/{id}` for the Clockwork browser extension. |
 
 ### What is collected
 
@@ -56,10 +56,10 @@ The bar shows when `APP_DEBUG=true` and `APP_ENV` is not `production` or `testin
 | `DEBUGBAR_COLLECT_HEADERS` | `true` | Records request and response headers. |
 | `DEBUGBAR_COLLECT_BODY` | `true` | Records JSON and form request bodies up to 64 KB. |
 | `DEBUGBAR_COLLECT_INERTIA_PROPS` | `true` | Records the props of Inertia pages. |
-| `DEBUGBAR_COLLECT_SESSION` | `false` | Records the session data. |
-| `DEBUGBAR_COLLECT_USER` | `false` | Records the signed-in user's ID, or that the visitor is a guest. |
-| `DEBUGBAR_COLLECT_CONFIG` | `false` | Lets the bar show the configuration, with secrets masked. |
-| `DEBUGBAR_LOG_TAIL` | `false` | Lets the bar show the end of the newest daily log file. |
+| `DEBUGBAR_COLLECT_SESSION` | `true` | Records the session data. |
+| `DEBUGBAR_COLLECT_USER` | `true` | Records the signed-in user's ID, or that the visitor is a guest. |
+| `DEBUGBAR_COLLECT_CONFIG` | `true` | Lets the bar show the configuration, with secrets masked. |
+| `DEBUGBAR_LOG_TAIL` | `true` | Lets the bar show the end of the newest daily log file. |
 | `DEBUGBAR_LOG_TAIL_LINES` | `124` | How many log lines it shows. |
 | `DEBUGBAR_MASKED` | empty | More header, cookie, body and session names to mask, separated by commas. Passwords, tokens, cookies and CSRF headers are always masked. |
 | `DEBUGBAR_VIEW_EXCLUDE` | empty | View names to leave out, by prefix. |
@@ -70,15 +70,15 @@ The bar shows when `APP_DEBUG=true` and `APP_ENV` is not `production` or `testin
 | --- | --- | --- |
 | `DEBUGBAR_SLOW_QUERY_MS` | `100` | Queries at or above this time are marked slow. |
 | `DEBUGBAR_ONLY_SLOW_QUERIES` | `false` | Keeps only the slow queries. |
-| `DEBUGBAR_BACKTRACE` | `false` | Keeps several application lines that led to each query. |
+| `DEBUGBAR_BACKTRACE` | `true` | Keeps several application lines that led to each query. |
 | `DEBUGBAR_BACKTRACE_FRAMES` | `5` | How many application lines it keeps per query. |
 | `DEBUGBAR_BACKTRACE_EXCLUDE` | empty | Paths to skip in backtraces, by prefix. |
 | `DEBUGBAR_QUERY_EXCLUDE_PATHS` | empty | Queries from these paths are counted but not listed. |
 | `DEBUGBAR_QUERY_SOFT_LIMIT` | `100` | After this many queries, later ones have no backtrace. |
 | `DEBUGBAR_QUERY_HARD_LIMIT` | `500` | After this many queries, later ones are only counted. |
 | `DEBUGBAR_EXPLAIN` | `true` | Lets the bar run `EXPLAIN` on a `SELECT`, on PostgreSQL, MySQL, MariaDB and SQLite. On MySQL and MariaDB, each placeholder is replaced by `1`, and the plan says so. |
-| `DEBUGBAR_TIMELINE_QUERIES` | `false` | Shows each query as a bar in the timeline. |
-| `DEBUGBAR_SHOW_QUERY_RESULT` | `false` | Lets the bar run a `SELECT` without placeholders again and show its first 100 rows. |
+| `DEBUGBAR_TIMELINE_QUERIES` | `true` | Shows each query as a bar in the timeline. |
+| `DEBUGBAR_SHOW_QUERY_RESULT` | `true` | Lets the bar run a `SELECT` without placeholders again and show its first 100 rows. |
 
 ### Storage
 
@@ -86,8 +86,8 @@ The bar shows when `APP_DEBUG=true` and `APP_ENV` is not `production` or `testin
 | --- | --- | --- |
 | `DEBUGBAR_STORAGE` | `file` | Where records are kept: `file`, `memory` or `database`. File and database storage keep records across restarts and let commands add theirs. `database` adds migrations for the `debugbar_records` and `debugbar_annotations` tables, so run `laravel migrate` after you turn it on. |
 | `DEBUGBAR_STORAGE_PATH` | `storage/debugbar` | The folder for file storage. |
-| `DEBUGBAR_HISTORY` | `50` | How many records are kept. Older ones are deleted. |
-| `DEBUGBAR_HISTORY_HOURS` | `24` | Records older than this are deleted. `0` keeps them until the count limit removes them. |
+| `DEBUGBAR_HISTORY` | `200` | How many records are kept. Older ones are deleted. |
+| `DEBUGBAR_HISTORY_HOURS` | `72` | Records older than this are deleted. `0` keeps them until the count limit removes them. |
 | `DEBUGBAR_OPEN_STORAGE` | unset | Who may read the history. Unset allows only local and private addresses, `true` allows everyone, and `false` turns the history list off. |
 
 ### In code
