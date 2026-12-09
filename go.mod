@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/chromedp/chromedp v0.24.6
 	go.laravel.com v0.3.0
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 )
 
 require (
