@@ -10,7 +10,7 @@ A debug bar for Laravel for Go. It shows what each request, command and job did,
 
 ## Installation
 
-Add the module. It needs Laravel for Go v0.2.0 or later:
+Add the module. It needs Laravel for Go v0.4.0 or later:
 
 ```shell
 go get github.com/eznix86/laravel-go-debugbar@v0.2.0

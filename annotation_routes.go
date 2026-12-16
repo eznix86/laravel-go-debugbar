@@ -81,10 +81,7 @@ func (d *Debugbar) annotationUpdate(r *web.Request) *web.Response {
 	if failed != nil {
 		return failed
 	}
-	var changes struct {
-		Note   *string `json:"note"`
-		Status *string `json:"status"`
-	}
+	var changes map[string]any
 	if err := r.JSONInto(&changes); err != nil {
 		return unprocessable("The body must be JSON with a note or a status.")
 	}
@@ -92,18 +89,20 @@ func (d *Debugbar) annotationUpdate(r *web.Request) *web.Response {
 	if failed != nil {
 		return failed
 	}
-	if changes.Note != nil {
-		note := strings.TrimSpace(*changes.Note)
+	if value, present := changes["note"]; present {
+		note, _ := value.(string)
+		note = strings.TrimSpace(note)
 		if note == "" {
 			return unprocessable("A note is required.")
 		}
 		annotation.Note = note
 	}
-	if changes.Status != nil {
-		if *changes.Status != AnnotationPending && *changes.Status != AnnotationResolved {
+	if value, present := changes["status"]; present {
+		status, _ := value.(string)
+		if status != AnnotationPending && status != AnnotationResolved {
 			return unprocessable("The status must be pending or resolved.")
 		}
-		setAnnotationStatus(annotation, *changes.Status)
+		setAnnotationStatus(annotation, status)
 	}
 	if err := store.SaveAnnotation(r, annotation); err != nil {
 		return web.Fail(err)

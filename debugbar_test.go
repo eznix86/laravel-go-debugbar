@@ -71,3 +71,7 @@ func TestAnUnknownStorageStopsTheApplication(t *testing.T) {
 		t.Fatalf("got %v, want an error about DEBUGBAR_STORAGE", err)
 	}
 }
+
+func TestTheConfigTabShowsTheConfiguration(t *testing.T) {
+	local(newApp(t, enabled)).Get("/_debugbar/config").AssertOK().AssertSee("MaxConnections")
+}
