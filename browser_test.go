@@ -7,10 +7,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
+	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -51,6 +55,45 @@ document.getElementById('react')['__reactFiber$test'] = {
 };
 </script>
 </body></html>`
+
+var sourceTags = map[string]string{
+	"go.laravel.com/session/database.go:67": "BUTTON",
+	"github.com/x/y/z.go:1":                 "BUTTON",
+	"main.go:12":                            "A",
+	"app/http/home.go:3":                    "A",
+	"/srv/app/main.go:9":                    "A",
+}
+
+func recordFixtureActivity(r *web.Request, logger *slog.Logger) error {
+	time.Sleep(5 * time.Millisecond)
+	_, err := debugbar.Measure(r, "outer work", func(ctx context.Context) (int, error) {
+		time.Sleep(5 * time.Millisecond)
+
+		return debugbar.Measure(ctx, "inner work", func(context.Context) (int, error) {
+			time.Sleep(5 * time.Millisecond)
+
+			return 0, nil
+		})
+	})
+	if err != nil {
+		return err
+	}
+	rows, err := db.From(r).QueryContext(r, "select 1")
+	if err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if _, err := db.From(r).ExecContext(r, "pragma user_version"); err != nil {
+		return err
+	}
+	for location := range sourceTags {
+		logger.ErrorContext(r, "failed at "+location, "type", "FixtureError", "location", location)
+	}
+
+	return nil
+}
 
 type fixture struct {
 	base string
@@ -96,14 +139,24 @@ func startFixture(t *testing.T) *fixture {
 		"QUEUE_CONNECTION":  "sync",
 		"OTEL_SDK_DISABLED": "true",
 	})
+	var logger *slog.Logger
 	app, err := laravel.New(laravel.Options{
 		Env:      env,
 		Config:   config.FromEnv(env),
 		Drivers:  []db.Driver{sqlite.Driver},
 		Packages: []laravel.Package{debugbar.New()},
 		Views:    fstest.MapFS{"fixture.html": {Data: []byte(fixtureView)}},
+		LogHandler: func(next slog.Handler, _ *config.Env) (slog.Handler, error) {
+			logger = slog.New(next)
+
+			return next, nil
+		},
 		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 			route.Get("/fixture", func(r *web.Request) *web.Response {
+				if err := recordFixtureActivity(r, logger); err != nil {
+					return web.Fail(err)
+				}
+
 				return web.View("fixture", map[string]any{"vueFile": filepath.Join(root, "resources", "js", "Card.vue")})
 			})
 		}},
@@ -168,6 +221,14 @@ func (f *fixture) waitFor(t *testing.T, within time.Duration, script string) {
 	if err != nil {
 		t.Fatalf("the page never satisfied %s: %v", script, err)
 	}
+}
+
+func (f *fixture) showBar(t *testing.T, tab, dock string, width int, ready string) {
+	t.Helper()
+	saved := fmt.Sprintf(`{"view":"open","tab":%q,"dock":%q,"width":%d}`, tab, dock, width)
+	f.mutate(t, fmt.Sprintf(`localStorage.setItem('laravel-debugbar', %q)`, saved))
+	f.run(t, chromedp.Navigate(f.base+"/fixture"))
+	f.waitFor(t, 5*time.Second, fmt.Sprintf(`!!document.querySelector(%q)`, ready))
 }
 
 func (f *fixture) annotate(t *testing.T, selector, note string) {
@@ -334,5 +395,129 @@ func TestResolvingANoteThroughTheAPIRemovesItsMarkerWithoutAReload(t *testing.T)
 	f.waitFor(t, 5*time.Second, `document.querySelectorAll('.dbb-pin').length === 0`)
 	if !eval[bool](t, f, `window.__stayed === performance.timeOrigin`) {
 		t.Fatal("the page reloaded")
+	}
+}
+
+func TestTheButtonsOfAQueryRowEndAtTheEdgeOfTheToolbarWithOrWithoutExplain(t *testing.T) {
+	f := startFixture(t)
+	f.showBar(t, "queries", "bottom", 0, ".dbb-table .dbb-actions .dbb-action")
+
+	got := eval[map[string]float64](t, f, `(() => {
+		const right = (element) => element.getBoundingClientRect().right;
+		const rows = [...document.querySelectorAll('.dbb-table tr')];
+		const lastButton = (row) => [...row.querySelectorAll('.dbb-actions .dbb-action')].at(-1);
+		return {
+			toolbar: right(document.querySelector('.dbb-toolbar .dbb-group')),
+			divider: right(document.querySelector('.dbb-table')),
+			withExplain: right(lastButton(rows.find((row) => row.querySelector('[data-action="explain"]')))),
+			withoutExplain: right(lastButton(rows.find((row) => !row.querySelector('[data-action="explain"]')))),
+		};
+	})()`)
+
+	for _, name := range []string{"divider", "withExplain", "withoutExplain"} {
+		if math.Abs(got[name]-got["toolbar"]) > 0.5 {
+			t.Errorf("got %s ending at %.1f, want %.1f like the toolbar", name, got[name], got["toolbar"])
+		}
+	}
+}
+
+func TestTimelineLabelsStartAtTheSameLeftEdgeInTheBottomDock(t *testing.T) {
+	f := startFixture(t)
+	f.showBar(t, "timeline", "bottom", 0, ".dbb-tl-row .dbb-tl-bar")
+
+	got := eval[map[string][]float64](t, f, `(() => {
+		const rows = [...document.querySelectorAll('.dbb-tl-row:not(.dbb-tl-axis)')];
+		const left = (row, selector) => row.querySelector(selector).getBoundingClientRect().left;
+		return {
+			labels: rows.map((row) => left(row, '.dbb-tl-label')),
+			bars: rows.map((row) => left(row, '.dbb-tl-bar')),
+		};
+	})()`)
+
+	if len(got["labels"]) < 3 || slices.Max(got["bars"])-slices.Min(got["bars"]) < 20 {
+		t.Fatalf("got labels at %v and bars at %v, want rows whose bars start apart", got["labels"], got["bars"])
+	}
+	if spread := slices.Max(got["labels"]) - slices.Min(got["labels"]); spread > 0.5 {
+		t.Errorf("got labels starting %.1fpx apart at %v, want the same left edge", spread, got["labels"])
+	}
+}
+
+func TestInTheSideDockATimelineLabelSitsAboveItsTrackAndTheTimelineDoesNotScrollSideways(t *testing.T) {
+	f := startFixture(t)
+	for _, width := range []int{440, 280} {
+		f.showBar(t, "timeline", "right", width, ".dbb-tl-row .dbb-tl-bar")
+
+		got := eval[map[string]any](t, f, `(() => {
+			const body = document.querySelector('.dbb-body');
+			const rows = [...document.querySelectorAll('.dbb-tl-row:not(.dbb-tl-axis)')];
+			return {
+				dock: document.getElementById('laravel-debugbar').getBoundingClientRect().width,
+				scrolls: body.scrollWidth > body.clientWidth,
+				overlapping: rows.filter((row) => {
+					const label = row.querySelector('.dbb-tl-label').getBoundingClientRect();
+					const track = row.querySelector('.dbb-tl-track').getBoundingClientRect();
+					return label.bottom > track.top + 0.5;
+				}).length,
+				rows: rows.length,
+			};
+		})()`)
+
+		if math.Abs(got["dock"].(float64)-float64(width)) > 1 || got["rows"].(float64) < 3 {
+			t.Fatalf("got a dock %v wide with %v rows, want %d wide with timeline rows", got["dock"], got["rows"], width)
+		}
+		if got["overlapping"] != float64(0) {
+			t.Errorf("got %v labels overlapping their track at %dpx, want none", got["overlapping"], width)
+		}
+		if got["scrolls"] != false {
+			t.Errorf("got a timeline that scrolls sideways at %dpx", width)
+		}
+	}
+}
+
+func TestInTheSideDockTheQueriesTabDoesNotScrollSidewaysAndKeepsEveryButtonInsideTheBar(t *testing.T) {
+	f := startFixture(t)
+	for _, width := range []int{440, 280} {
+		f.showBar(t, "queries", "right", width, ".dbb-table .dbb-actions .dbb-action")
+
+		got := eval[struct {
+			Dock    float64 `json:"dock"`
+			Scrolls bool    `json:"scrolls"`
+			Buttons int     `json:"buttons"`
+			Outside int     `json:"outside"`
+		}](t, f, `(() => {
+			const body = document.querySelector('.dbb-body');
+			const bar = document.getElementById('laravel-debugbar').getBoundingClientRect();
+			const buttons = [...document.querySelectorAll('.dbb-table .dbb-actions .dbb-action')];
+			return {
+				dock: bar.width,
+				scrolls: body.scrollWidth > body.clientWidth,
+				buttons: buttons.length,
+				outside: buttons.filter((button) => {
+					const box = button.getBoundingClientRect();
+					return box.left < bar.left || box.right > bar.right;
+				}).length,
+			};
+		})()`)
+
+		if math.Abs(got.Dock-float64(width)) > 1 || got.Buttons < 4 {
+			t.Fatalf("got a dock %v wide with %d buttons, want %d wide with the buttons of every row", got.Dock, got.Buttons, width)
+		}
+		if got.Scrolls {
+			t.Errorf("got a Queries tab that scrolls sideways at %dpx", width)
+		}
+		if got.Outside != 0 {
+			t.Errorf("got %d buttons outside the bar at %dpx, want none", got.Outside, width)
+		}
+	}
+}
+
+func TestAFrameworkFileIsACopyButtonAndAnAppFileIsAnEditorLink(t *testing.T) {
+	f := startFixture(t)
+	f.showBar(t, "exceptions", "bottom", 0, ".dbb-exception .dbb-sub")
+
+	got := eval[map[string]string](t, f, `Object.fromEntries([...document.querySelectorAll('.dbb-exception .dbb-sub > *')].map((element) => [element.textContent, element.tagName]))`)
+
+	if !maps.Equal(got, sourceTags) {
+		t.Errorf("got %v, want %v", got, sourceTags)
 	}
 }
