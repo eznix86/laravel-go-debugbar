@@ -179,7 +179,7 @@
         const match = /^(.+?)(?::(\d+))?$/.exec(location ?? '');
         if (!match) return `<span>${escape(location)}</span>`;
         match[2] ??= '1';
-        const inApp = match[1].startsWith('/') || !/^[^/]+\/src\//.test(match[1]);
+        const inApp = match[1].startsWith('/') || !/^[^./][^/]*\.[^/]*\//.test(match[1]);
         const url = inApp && (match[1].startsWith('/') || boot.root) ? editorUrl(match[1], match[2]) : null;
         const path = `${fullPath(match[1], inApp)}:${match[2]}`;
         return url
@@ -362,7 +362,7 @@
                     ${brand}
                     ${tabs}
                     <div class="dbb-spacer"></div>
-                    ${record ? `<span class="dbb-status ${statusOf(record)}" title="${escape(`${record.method} ${record.uri} / ${ms(record.duration_ms)}`)}">${record.status}</span>` : ''}
+                    ${record ? `<span class="dbb-status ${statusOf(record)}" title="${escape(`${record.method} ${record.uri} · ${ms(record.duration_ms)}`)}">${record.status}</span>` : ''}
                     ${annotate}
                     ${minimize}
                 </div>`;
@@ -419,7 +419,7 @@
     }
 
     function badge(record) {
-        const title = record ? `${record.status} ${record.method} ${record.uri} / ${ms(record.duration_ms)}` : 'Laravel Debugbar';
+        const title = record ? `${record.status} ${record.method} ${record.uri} · ${ms(record.duration_ms)}` : 'Laravel Debugbar';
         return `<button class="dbb-minimized" data-status="${record ? statusOf(record) : ''}" data-view="open" data-drag aria-label="Show debugbar" title="${escape(title)}">${icons.logo}</button>`;
     }
 
@@ -428,9 +428,9 @@
             <span>${escape(record.method)}</span>
             <span class="dbb-meta-uri" title="${escape(record.uri)}">${escape(record.uri)}</span>
             ${record.route && record.route !== record.uri ? `<span class="dbb-route" title="Route">${escape(record.route)}</span>` : ''}
-            <span class="dbb-dot">/</span>
+            <span class="dbb-dot">·</span>
             <span class="dbb-meta-time">${ms(record.duration_ms)}</span>
-            ${record.memory_peak_bytes ? `<span class="dbb-meta-memory" title="Peak memory"><span class="dbb-dot">/</span> ${megabytes(record.memory_peak_bytes)}</span>` : ''}`;
+            ${record.memory_peak_bytes ? `<span class="dbb-meta-memory" title="Peak memory"><span class="dbb-dot">·</span>${megabytes(record.memory_peak_bytes)}</span>` : ''}`;
     }
 
     function picker(record) {
@@ -874,16 +874,16 @@
                 ${group('Order', ['time', 'duration'], state.sortQueries, 'sort', (order) => `<span>${order === 'time' ? 'In order' : 'Slowest'}</span>`).replace('dbb-group', 'dbb-group is-labelled')}
             </div>
             ${rows.length ? '' : '<p class="dbb-empty">No queries match.</p>'}
-            <table class="dbb-table">
+            <div class="dbb-queries"><table class="dbb-table">
                 ${rows
                     .map(({ query, index }) => {
                         const explain = state.explains.get(`${state.selected}:${index}`);
-                        return `<tr class="${query.slow ? 'is-slow' : ''}">
+                        return `<tr class="dbb-query ${query.slow ? 'is-slow' : ''}">
                             <td class="dbb-time">
                                 ${ms(query.duration_ms)}
                                 <span class="dbb-duration" style="--dbb-share:${((query.duration_ms / longest) * 100).toFixed(1)}%" aria-hidden="true"></span>
                             </td>
-                            <td>
+                            <td class="dbb-query-sql">
                                 <code class="dbb-sql">${highlightSql(state.formatSql ? formatSql(query.sql) : query.sql)}</code>
                                 ${query.bindings.length ? `<div class="dbb-sub">bindings: ${escape(query.bindings.join(', '))}</div>` : ''}
                                 <div class="dbb-sub">${escape(query.connection)} · ${source(query.origin ?? query.location)}
@@ -904,7 +904,7 @@
                         </tr>`;
                     })
                     .join('')}
-            </table>`;
+            </table></div>`;
     }
 
     function plan(explain, query) {
@@ -1238,11 +1238,9 @@
     function timelineRow(item, total) {
         const start = (item.start_ms / total) * 100;
         const width = (item.duration_ms / total) * 100;
-        const end = Math.min(start + width, 100);
-        const place = start < 55 ? `left:${start}%;max-width:${100 - start}%` : `right:${100 - end}%;max-width:${end}%;justify-content:flex-end`;
         return `<div class="dbb-tl-row" tabindex="0" data-tip>
+            <span class="dbb-tl-label">${item.depth ? `<span class="dbb-tl-nest" style="padding-inline-start:${(item.depth - 1) * 12}px" title="Inside ${escape(item.parent.label)}">↳</span>` : ''}<span class="dbb-tl-name">${escape(item.label)}</span><span class="dbb-tl-ms">${ms(item.duration_ms)}</span></span>
             <div class="dbb-tl-track">
-                <span class="dbb-tl-label" style="${place}">${item.depth ? `<span class="dbb-tl-nest" style="padding-inline-start:${(item.depth - 1) * 12}px" title="Inside ${escape(item.parent.label)}">↳</span>` : ''}<span class="dbb-tl-name">${escape(item.label)}</span><span class="dbb-tl-ms">${ms(item.duration_ms)}</span></span>
                 <span class="dbb-tl-bar is-${item.kind}" style="left:${start}%;width:max(2px, ${width}%)"></span>
             </div>
             <div class="dbb-tl-percent">${percent(item.duration_ms, total)}</div>
@@ -1262,6 +1260,7 @@
             </div>
             ${repeatedLabels(items, total)}
             <div class="dbb-tl-row dbb-tl-axis" aria-hidden="true">
+                <span class="dbb-tl-label"></span>
                 <div class="dbb-tl-track">${[0, 0.25, 0.5, 0.75, 1].map((step) => `<span style="left:${step * 100}%">${step ? ms(total * step) : '0ms'}</span>`).join('')}</div>
                 <div class="dbb-tl-percent"></div>
             </div>
