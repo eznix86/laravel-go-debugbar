@@ -116,7 +116,7 @@ func (m CollectRequests) Handle(r *web.Request, next web.Next) *web.Response {
 		save(r)
 		return res
 	}
-	r.OnFinish(func() {
+	r.AfterResponse(func() {
 		stored.DurationMS = milliseconds(time.Since(started))
 		save(context.WithoutCancel(r))
 	})

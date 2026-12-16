@@ -171,7 +171,7 @@ func (d *Debugbar) configValues(r *web.Request) *web.Response {
 	if !d.cfg.CollectConfig || !d.cfg.allowsHistoryFrom(r.IP()) {
 		return web.Abort(http.StatusForbidden)
 	}
-	encoded, err := json.Marshal(config.From(r))
+	encoded, err := json.Marshal(withoutPasswordFuncs(config.From(r)))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -185,6 +185,34 @@ func (d *Debugbar) configValues(r *web.Request) *web.Response {
 	}
 
 	return web.JSON(map[string]any{"lines": strings.Split(string(pretty), "\n")})
+}
+
+type connectionView struct {
+	config.Connection
+	Password *struct{} `json:",omitempty"`
+}
+
+type databaseView struct {
+	config.Database
+	Password    *struct{} `json:",omitempty"`
+	Connections map[string]connectionView
+}
+
+type configView struct {
+	*config.Config
+	Database databaseView
+}
+
+func withoutPasswordFuncs(cfg *config.Config) configView {
+	database := databaseView{Database: cfg.Database}
+	if cfg.Database.Connections != nil {
+		database.Connections = make(map[string]connectionView, len(cfg.Database.Connections))
+		for name, connection := range cfg.Database.Connections {
+			database.Connections[name] = connectionView{Connection: connection}
+		}
+	}
+
+	return configView{Config: cfg, Database: database}
 }
 
 func maskSecrets(value any) any {
