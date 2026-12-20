@@ -278,8 +278,11 @@
     function reserveSpace() {
         const covered = state.view === 'minimized' || (state.view === 'open' && state.fullscreen);
         const size = covered ? 0 : state.dock === 'bottom' ? root.offsetHeight : root.offsetWidth;
+        const padded = [document.body, document.querySelector('.laravel-error')].filter(Boolean);
         for (const edge of docks) {
-            document.body.style[`padding${edge[0].toUpperCase() + edge.slice(1)}`] = edge === state.dock && size ? `${size}px` : '';
+            const property = `padding${edge[0].toUpperCase() + edge.slice(1)}`;
+            const padding = edge === state.dock && size ? `${size}px` : '';
+            for (const element of padded) element.style[property] = padding;
         }
     }
 
@@ -1782,7 +1785,7 @@
         node.id = 'dbb-annotations';
         node.innerHTML =
             '<div class="dbb-outline" hidden></div><div class="dbb-outline-label" hidden></div><div class="dbb-pins"></div><div class="dbb-popup" role="dialog" aria-label="Annotation" hidden></div>';
-        document.body.appendChild(node);
+        document.body.insertBefore(node, root);
         layer.box = {
             root: node,
             outline: node.querySelector('.dbb-outline'),
