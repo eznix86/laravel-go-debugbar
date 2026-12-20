@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/eznix86/laravel-go-debugbar.svg)](https://pkg.go.dev/github.com/eznix86/laravel-go-debugbar)
 
-![The Timeline tab, with cache, HTTP and view bars nested under the request](docs/timeline.png)
+![The Timeline tab, with query and HTTP bars under the request](docs/timeline.png)
 
 A debug bar for Laravel for Go. It shows what each request, command and job did, right in your browser. You can also pin notes to elements of a page for an AI agent to act on.
 
