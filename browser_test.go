@@ -5,6 +5,7 @@ package debugbar_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -159,6 +160,9 @@ func startFixture(t *testing.T) *fixture {
 
 				return web.View("fixture", map[string]any{"vueFile": filepath.Join(root, "resources", "js", "Card.vue")})
 			})
+			route.Get("/boom", func(*web.Request) *web.Response {
+				return web.Fail(errors.New("the payment gateway timed out"))
+			})
 		}},
 	})
 	if err != nil {
@@ -240,6 +244,16 @@ func (f *fixture) annotate(t *testing.T, selector, note string) {
 		chromedp.SendKeys(chromedp.CSS(`.dbb-popup-note`), note),
 		chromedp.Click(chromedp.CSS(`[data-popup="save"]`)))
 	f.waitFor(t, 5*time.Second, `document.querySelectorAll('.dbb-pin').length > 0`)
+}
+
+func (f *fixture) isOnTopOf(t *testing.T, selector, container string) bool {
+	t.Helper()
+
+	return eval[bool](t, f, fmt.Sprintf(`(() => {
+		const box = document.querySelector(%q).getBoundingClientRect();
+		const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+		return !!hit?.closest(%q);
+	})()`, selector, container))
 }
 
 func (f *fixture) annotations(t *testing.T) []debugbar.Annotation {
@@ -519,5 +533,61 @@ func TestAFrameworkFileIsACopyButtonAndAnAppFileIsAnEditorLink(t *testing.T) {
 
 	if !maps.Equal(got, sourceTags) {
 		t.Errorf("got %v, want %v", got, sourceTags)
+	}
+}
+
+func TestTheDebugbarStaysUsableOnTheErrorPage(t *testing.T) {
+	f := startFixture(t)
+	f.run(t,
+		chromedp.Navigate(f.base+"/boom"),
+		chromedp.WaitVisible(chromedp.CSS(`.laravel-error`)),
+		chromedp.WaitVisible(chromedp.CSS(`#laravel-debugbar [data-tab="exceptions"]`)))
+	const hiddenBelowTheBar = `(() => {
+		const overlay = document.querySelector('.laravel-error');
+		overlay.scrollTop = overlay.scrollHeight;
+		const bar = document.getElementById('laravel-debugbar').getBoundingClientRect();
+		return document.querySelector('.laravel-error main').getBoundingClientRect().bottom - bar.top;
+	})()`
+
+	if covered := eval[float64](t, f, hiddenBelowTheBar); covered > 0.5 {
+		t.Errorf("got the end of the error page %.1fpx under the collapsed bar, want it scrolled above", covered)
+	}
+	if !f.isOnTopOf(t, `#laravel-debugbar [data-tab="exceptions"]`, "#laravel-debugbar") {
+		t.Error("got the error overlay on top of the Exceptions tab, want the debugbar on top")
+	}
+
+	f.run(t, chromedp.Click(chromedp.CSS(`#laravel-debugbar [data-tab="exceptions"]`)))
+	f.waitFor(t, 5*time.Second, `document.getElementById('laravel-debugbar').classList.contains('is-open') && !!document.querySelector('.dbb-exception')`)
+	if covered := eval[float64](t, f, hiddenBelowTheBar); covered > 0.5 {
+		t.Errorf("got the end of the error page %.1fpx under the open panel, want it scrolled above", covered)
+	}
+}
+
+func TestAnnotationMarkersShowAboveTheErrorPageAndStayUnderTheDebugbar(t *testing.T) {
+	f := startFixture(t)
+	f.run(t,
+		chromedp.Navigate(f.base+"/boom"),
+		chromedp.WaitVisible(chromedp.CSS(`.laravel-error`)),
+		chromedp.WaitVisible(chromedp.CSS(`#laravel-debugbar [data-action="annotate"]`)))
+	if !f.isOnTopOf(t, `#laravel-debugbar [data-action="annotate"]`, "#laravel-debugbar") {
+		t.Fatal("got the error overlay on top of the Annotate button, want the debugbar on top")
+	}
+	f.annotate(t, ".laravel-error h1", "Name the exception")
+
+	if !f.isOnTopOf(t, ".dbb-pin", "#dbb-annotations") {
+		t.Error("got the error overlay on top of the annotation marker, want the marker above it")
+	}
+
+	f.run(t, chromedp.Click(chromedp.CSS(`.dbb-pin`)), chromedp.WaitVisible(chromedp.CSS(`.dbb-popup`)))
+	popupUnderBar := eval[bool](t, f, `(() => {
+		const tab = document.querySelector('#laravel-debugbar [data-tab="exceptions"]').getBoundingClientRect();
+		const popup = document.querySelector('.dbb-popup');
+		popup.style.left = tab.left + 'px';
+		popup.style.top = tab.top + 'px';
+		const hit = document.elementFromPoint(tab.left + tab.width / 2, tab.top + tab.height / 2);
+		return !!hit?.closest('#laravel-debugbar');
+	})()`)
+	if !popupUnderBar {
+		t.Error("got the annotation popup on top of the debugbar, want the debugbar above it")
 	}
 }
