@@ -6,6 +6,8 @@
 
 A debug bar for Laravel for Go. It shows what each request, command and job did, right in your browser. You can also pin notes to elements of a page for an AI agent to act on.
 
+Looking for a debug bar for Laravel for Rust? See [laravel-rust-debugbar](https://github.com/eznix86/laravel-rust-debugbar).
+
 ![The debug bar open on the Queries tab, over the Laravel welcome page](docs/screenshot.png)
 
 ## Installation
