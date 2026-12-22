@@ -149,6 +149,26 @@ const pinnedTimes = `(() => {
 		const response = await send(...args);
 		if (!/\/requests\/\d+$/.test(String(args[0])) || !response.ok) return response;
 		const record = await response.json();
+		if (record.uri === '/ai') {
+			const span = (kind, name, parent, start_ms, duration_ms, extra = {}) => ({ kind, name, parent, start_ms, duration_ms, provider: kind === 'tool' ? '' : 'scripted', model: kind === 'tool' ? '' : 'scripted-1', usage: null, finish_reason: null, error: null, failovers: [], approvals: [], ...extra });
+			const usage = (input_tokens, output_tokens, cached_tokens = 0, reasoning_tokens = 0) => ({ usage: { input_tokens, output_tokens, cached_tokens, reasoning_tokens } });
+			record.duration_ms = 5000;
+			record.activity = [];
+			record.queries = [];
+			record.measures = [{ label: 'load rows', start_ms: 1400, duration_ms: 5, params: [] }];
+			record.ai = [
+				span('agent', 'concierge', null, 100, 3400, { ...usage(1000, 300), finish_reason: 'model' }),
+				span('model', 'scripted-1', 0, 110, 500, usage(400, 50)),
+				span('tool', 'look_up', 0, 620, 900),
+				span('tool', 'forecast', 0, 630, 1200),
+				span('model', 'scripted-1', 0, 1900, 400, { ...usage(600, 250, 128, 40), finish_reason: 'stop' }),
+				span('tool', 'explode', 0, 2310, 100, { error: 'closed <img src=x>' }),
+				span('agent', 'helper', 2, 640, 700, usage(40, 5)),
+				span('model', 'scripted-1', 6, 650, 600, usage(40, 5)),
+				span('embeddings', 'Embeddings', null, 3600, 200, usage(12, 0)),
+			];
+			return new Response(JSON.stringify(record), response);
+		}
 		if (record.uri !== '/timeline') return new Response(JSON.stringify(record), response);
 		record.duration_ms = 200;
 		for (const entry of record.activity) entry.at_ms = 199;
@@ -173,7 +193,7 @@ func sendConceptsInTheBrowser(ctx context.Context) error {
 
 type browserMail struct{}
 
-func (browserMail) Build() mail.Message {
+func (browserMail) Build(context.Context) mail.Message {
 	return mail.Message{Subject: "Shipped", Text: "On its way"}
 }
 
@@ -248,6 +268,9 @@ func startFixture(t *testing.T) *fixture {
 					return web.Fail(err)
 				}
 
+				return web.View("fixture", map[string]any{"vueFile": ""})
+			})
+			route.Get("/ai", func(*web.Request) *web.Response {
 				return web.View("fixture", map[string]any{"vueFile": ""})
 			})
 			route.Get("/concepts", func(r *web.Request) *web.Response {
@@ -1015,5 +1038,54 @@ func TestAnItemWithoutADurationIsADotWithNoDurationTextPercentBadgeOrRepeatCount
 	}
 	if slices.Contains(got.Repeats, "Broadcast") {
 		t.Errorf("got dots counted as repeated in %v", got.Repeats)
+	}
+}
+
+func (f *fixture) showAI(t *testing.T, tab string) {
+	t.Helper()
+	f.mutate(t, fmt.Sprintf(`localStorage.setItem('laravel-debugbar', JSON.stringify({ view: 'open', tab: '%s', height: 600 }))`, tab))
+	f.run(t, chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+		_, err := cdp.Call(ctx, target, cdppage.AddScriptToEvaluateOnNewDocument, cdppage.AddScriptToEvaluateOnNewDocumentParams{Source: pinnedTimes})
+
+		return err
+	}),
+		chromedp.Navigate(f.base+"/ai"))
+	f.waitFor(t, 5*time.Second, `!!document.querySelector('[data-tab="ai"]') && !!document.querySelector('.dbb-timeline, .dbb-ai')`)
+}
+
+func TestAIRunsFormATreeByWhoCalledWhomAndOtherWorkSitsUnderTheShortestRowAroundIt(t *testing.T) {
+	f := startFixture(t)
+	f.showAI(t, "timeline")
+
+	rows := eval[[][]any](t, f, `(() => [...document.querySelectorAll('.dbb-tl-row[data-tip]')].map((row) => [
+	row.querySelectorAll('.dbb-tl-guide').length,
+	row.querySelector('.dbb-tl-name').textContent,
+	row.querySelector('.dbb-tl-ms')?.textContent ?? '',
+	[row.classList.contains('is-failed') ? 'failed' : '', row.querySelector('.dbb-tl-slowest') ? 'slowest' : ''].join(''),
+]))()`)
+
+	want := `[[0,"Request","5.00s",""],[1,"concierge","3.40s · 1.3K tok",""],[2,"scripted-1","500ms · 450 tok",""],[2,"look_up","900ms",""],[3,"helper","700ms · 45 tok",""],[4,"scripted-1","600ms · 45 tok",""],[3,"load rows","5.00ms",""],[2,"forecast","1.20s","slowest"],[2,"scripted-1","400ms · 850 tok",""],[2,"explode","100ms","failed"],[1,"Embeddings","200ms · 12 tok",""]]`
+	if got, err := json.Marshal(rows); err != nil || string(got) != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+	if tip := eval[[]any](t, f, `(() => { const row = [...document.querySelectorAll('.dbb-tl-row.is-failed')][0]; return [row.querySelector('.dbb-tip-source').textContent.includes('closed <img src=x>'), row.querySelectorAll('img').length]; })()`); tip[0] != true || tip[1] != float64(0) {
+		t.Fatalf("got %v, want the error as text in the tooltip", tip)
+	}
+}
+
+func TestTheAITabSumsEachCallOnceAndListsEveryRun(t *testing.T) {
+	f := startFixture(t)
+	f.showAI(t, "ai")
+
+	for script, want := range map[string]string{
+		`[...document.querySelectorAll('.dbb-ai-summary > div')].map((item) => item.querySelector('dt').textContent + ' ' + item.querySelector('dd').textContent)`:         `["Duration 3.60s","Tokens 1.4K","LLM calls 3","Tool calls 3","Errors 1"]`,
+		`[...document.querySelectorAll('.dbb-ai-run header .dbb-ai-name')].map((name) => name.textContent)`:                                                                `["concierge","helper","Embeddings"]`,
+		`[...document.querySelectorAll('.dbb-ai-run')[1].querySelectorAll(':scope > dl div')].map((fact) => fact.textContent)`:                                             `["Input40","Output5","Called by toollook_up"]`,
+		`[...document.querySelectorAll('.dbb-ai-run')[0].querySelectorAll('tbody tr')].map((row) => [...row.cells].slice(1, 5).map((cell) => cell.textContent).join('/'))`: `["400/50//","///","///","600/250/128/40","///"]`,
+		`[...document.querySelectorAll('.dbb-ai-run')[0].querySelectorAll(':scope > dl div')].slice(-1).map((fact) => fact.textContent)`:                                   `["Finishstop"]`,
+	} {
+		if got, err := json.Marshal(eval[[]string](t, f, script)); err != nil || string(got) != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
 	}
 }

@@ -98,6 +98,7 @@ func (d *Debugbar) Register(app *laravel.Registrar) error {
 		return &logHandler{next: next, bar: d}
 	})
 	app.Listeners(laravel.Listen(d.finishJob))
+	app.Listeners(d.aiListeners()...)
 
 	return nil
 }

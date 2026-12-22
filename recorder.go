@@ -31,6 +31,7 @@ type collected struct {
 	activity        []Activity
 	measures        []MeasureEntry
 	custom          []CustomTab
+	ai              aiTrace
 	pending         []pendingMeasure
 	queriesExcluded int
 	hardLimited     bool
