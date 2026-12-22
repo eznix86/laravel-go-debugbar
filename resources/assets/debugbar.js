@@ -7,12 +7,13 @@
     const views = ['minimized', 'collapsed', 'open'];
     const themes = ['system', 'light', 'dark'];
     const docks = ['bottom', 'left', 'right'];
+    const zooms = [1, 2, 4, 8];
     const editors = { vscode: 'VS Code', cursor: 'Cursor', phpstorm: 'PhpStorm', zed: 'Zed', sublime: 'Sublime Text', none: 'None' };
     const levels = ['ERROR', 'WARN', 'INFO', 'DEBUG', 'TRACE'];
     const annotationsOn = boot.features?.annotations === true;
     const minHeight = 120;
     const minWidth = 280;
-    const activityTabs = { cache: 'Cache', redis: 'Redis', mail: 'Mail', views: 'Views', http: 'HTTP' };
+    const activityTabs = { cache: 'Cache', redis: 'Redis', mail: 'Mail', views: 'Views', http: 'HTTP', notification: 'Notifications', broadcast: 'Broadcasts' };
     const prefersDark = window.matchMedia('(prefers-color-scheme: dark)');
     const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
 
@@ -44,6 +45,15 @@
         'dock-left': svg('<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M9 4v16"/>', 13),
         'dock-right': svg('<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M15 4v16"/>', 13),
         annotate: svg('<path d="M4 5h16v11H9l-5 4z"/><path d="M12 8v5M9.5 10.5h5"/>', 13),
+        'kind-request': svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>', 12),
+        'kind-measure': svg('<circle cx="12" cy="13" r="8"/><path d="M12 13V9M9 2h6"/>', 12),
+        'kind-query': svg('<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>', 12),
+        'kind-cache': svg('<path d="M13 2 4 14h7l-1 8 10-13h-7z"/>', 12),
+        'kind-http': svg('<path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"/>', 12),
+        'kind-view': svg('<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>', 12),
+        'kind-mail': svg('<rect x="3" y="5" width="18" height="14" rx="1"/><path d="m3 7 9 6 9-6"/>', 12),
+        'kind-notification': svg('<path d="M6 9a6 6 0 0 1 12 0c0 6 2 8 2 8H4s2-2 2-8M10 21h4"/>', 12),
+        'kind-broadcast': svg('<circle cx="12" cy="12" r="2"/><path d="M8 8a6 6 0 0 0 0 8M16 8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/>', 12),
     };
 
     const state = {
@@ -65,6 +75,9 @@
         poll: saved.poll === true,
         sortQueries: saved.sortQueries === 'duration' ? 'duration' : 'time',
         formatSql: saved.formatSql === true,
+        zoom: zooms.includes(saved.zoom) ? saved.zoom : 1,
+        timelineClosed: new Set(),
+        timelineScroll: null,
         onlyDuplicates: false,
         connection: '',
         menuQuery: '',
@@ -110,6 +123,7 @@
                 poll: state.poll,
                 sortQueries: state.sortQueries,
                 formatSql: state.formatSql,
+                zoom: state.zoom,
             }),
         );
 
@@ -129,6 +143,7 @@
             poll: false,
             sortQueries: 'time',
             formatSql: false,
+            zoom: 1,
         });
         save();
     }
@@ -232,6 +247,8 @@
         mail: 'Mail',
         views: 'View',
         http: 'HTTP',
+        notification: 'Notif',
+        broadcast: 'Cast',
         session: 'Sess',
         logs: 'Logs',
         config: 'Conf',
@@ -300,6 +317,7 @@
         reserveSpace();
         markOverflow();
         placeLayer();
+        layoutTimeline();
     }
 
     function markOverflow() {
@@ -1176,22 +1194,40 @@
             .join('')}</table>`;
     }
 
-    const timelineKinds = { measure: 'Measure', query: 'Query', cache: 'Cache', http: 'HTTP', view: 'View', mail: 'Mail' };
-    const activityKind = { cache: 'cache', redis: 'cache', http: 'http', views: 'view', mail: 'mail' };
+    const timelineKinds = { measure: 'Measure', query: 'Query', cache: 'Cache', http: 'HTTP', view: 'View', mail: 'Mail', notification: 'Notification', broadcast: 'Broadcast' };
+    const activityKind = { cache: 'cache', redis: 'cache', http: 'http', views: 'view', mail: 'mail', notification: 'notification', broadcast: 'broadcast' };
+    const driverFields = { cache: 'store', mail: 'mailer', notification: 'sender' };
+
+    const isTimed = (entry) => entry.kind !== 'mail' || entry.message.toLowerCase() === 'mail sent';
+
+    function activityItem(entry) {
+        const field = (name) => entry.fields?.find(([key]) => key === name)?.[1];
+        const concept = { mail: 'Mail', notification: 'Notification', broadcast: 'Broadcast' }[entry.kind];
+        const message = entry.kind === 'http' ? entry.message.replace(/\s+\d+(?:\.\d+)?(?:µs|ms|s)$/, '') : entry.message;
+        const driver = {
+            cache: () => field('store'),
+            mail: () => field('mailer'),
+            notification: () => (entry.message.startsWith('Slack') ? 'slack' : ['sms', field('sender')].filter(Boolean).join(' · ')),
+            broadcast: () => 'log',
+        }[entry.kind]?.();
+        return {
+            label: concept ?? message,
+            driver,
+            dot: entry.duration_ms == null,
+            start_ms: Math.max(entry.at_ms - (entry.duration_ms ?? 0), 0),
+            duration_ms: entry.duration_ms ?? 0,
+            kind: activityKind[entry.kind],
+            params: (entry.fields ?? [])
+                .filter(([key]) => key !== 'location' && key !== driverFields[entry.kind])
+                .map(([key, value]) => [key, key === 'payload' && value.length > 200 ? `${value.slice(0, 200)}…` : value]),
+            location: field('location'),
+        };
+    }
 
     function timelineItems(record) {
         const items = [
             ...record.measures.map((measure) => ({ label: measure.label, start_ms: measure.start_ms, duration_ms: measure.duration_ms, kind: 'measure', params: measure.params ?? [] })),
-            ...(record.activity ?? [])
-                .filter((entry) => entry.duration_ms != null && activityKind[entry.kind])
-                .map((entry) => ({
-                    label: entry.kind === 'http' ? entry.message.replace(/\s+\d+(?:\.\d+)?(?:µs|ms|s)$/, '') : entry.message,
-                    start_ms: Math.max(entry.at_ms - entry.duration_ms, 0),
-                    duration_ms: entry.duration_ms,
-                    kind: activityKind[entry.kind],
-                    params: (entry.fields ?? []).filter(([key]) => key !== 'location'),
-                    location: entry.fields?.find(([key]) => key === 'location')?.[1],
-                })),
+            ...(record.activity ?? []).filter((entry) => activityKind[entry.kind] && isTimed(entry)).map(activityItem),
             ...(boot.features?.timeline_queries
                 ? record.queries.map((query) => ({ label: query.sql, start_ms: query.start_ms, duration_ms: query.duration_ms, kind: 'query', params: [], sql: query.sql, location: query.location }))
                 : []),
@@ -1202,14 +1238,14 @@
             while (open.length && end > open[open.length - 1].start_ms + open[open.length - 1].duration_ms + 0.001) open.pop();
             item.depth = open.length;
             item.parent = open.at(-1);
-            open.push(item);
+            if (!item.dot) open.push(item);
         }
         return items;
     }
 
     function repeatedLabels(items, total) {
         const groups = new Map();
-        for (const item of items) {
+        for (const item of items.filter((item) => !item.dot)) {
             const group = groups.get(item.label) ?? { label: item.label, kind: item.kind, count: 0, total: 0 };
             group.count += 1;
             group.total += item.duration_ms;
@@ -1227,26 +1263,56 @@
 
     const percent = (value, total) => `${((value / total) * 100).toFixed(value / total < 0.1 ? 1 : 0)}%`;
 
+    const driverText = (item) => (item.driver ? ` <span class="dbb-tl-driver">${escape(item.driver)}</span>` : '');
+
     function timelineTip(item) {
         const rows = [
             ['Start', ms(item.start_ms)],
-            ['Duration', ms(item.duration_ms)],
+            ...(item.dot ? [] : [['Duration', ms(item.duration_ms)]]),
             ...item.params.map(([key, value]) => [key, escape(value)]),
             ...(item.location ? [['Location', escape(item.location)]] : []),
         ];
-        return `<strong class="dbb-tip-title">${item.sql ? `<code class="dbb-sql">${highlightSql(item.sql)}</code>` : escape(item.label)}</strong>
+        return `<strong class="dbb-tip-title">${item.sql ? `<code class="dbb-sql">${highlightSql(item.sql)}</code>` : escape(item.label)}${driverText(item)}</strong>
             <dl>${rows.map(([key, value]) => `<dt>${escape(key)}</dt><dd>${value}</dd>`).join('')}</dl>`;
     }
 
-    function timelineRow(item, total) {
+    const kindIcon = (kind, name) =>
+        `<span class="dbb-tl-icon is-${kind}" title="${name}">${icons[`kind-${kind}`]}</span><span class="dbb-tl-sr">${name}</span>`;
+
+    function timelineNodes(request, items) {
+        const nodes = [request, ...items].map((item, index) => ({ item, index, children: [] }));
+        const byItem = new Map(nodes.map((node) => [node.item, node]));
+        for (const node of nodes.slice(1)) byItem.get(node.item.parent ?? request).children.push(node);
+        return nodes[0];
+    }
+
+    function timelineRows(node, total, slowest, guides = [], last = true, depth = 0) {
+        const key = `${state.selected}:${node.index}`;
+        const open = !state.timelineClosed.has(key);
+        const lines = depth ? [...guides, last ? 'is-elbow is-last' : 'is-elbow'] : [];
+        const row = timelineRow(node, total, { key, open, lines, slowest: node.item === slowest });
+        if (!open) return row;
+        const inherited = depth ? [...guides, last ? '' : 'is-line'] : [];
+        return row + node.children.map((child, index) => timelineRows(child, total, slowest, inherited, index === node.children.length - 1, depth + 1)).join('');
+    }
+
+    function timelineRow({ item, index, children }, total, { key, open, lines, slowest }) {
         const start = (item.start_ms / total) * 100;
         const width = (item.duration_ms / total) * 100;
+        const toggle = children.length
+            ? `<button type="button" class="dbb-tl-toggle" data-action="timeline-toggle" data-key="${key}" data-focus-key="timeline-${index}" aria-expanded="${open}" aria-label="${open ? 'Collapse' : 'Expand'} ${escape(item.label)}">${open ? icons.down : icons.right}</button>`
+            : '';
         return `<div class="dbb-tl-row" tabindex="0" data-tip>
-            <span class="dbb-tl-label">${item.depth ? `<span class="dbb-tl-nest" style="padding-inline-start:${(item.depth - 1) * 12}px" title="Inside ${escape(item.parent.label)}">↳</span>` : ''}<span class="dbb-tl-name">${escape(item.label)}</span><span class="dbb-tl-ms">${ms(item.duration_ms)}</span></span>
+            <span class="dbb-tl-label"><span class="dbb-tl-tree">${lines.map((line) => `<span class="dbb-tl-guide ${line}"></span>`).join('')}<span class="dbb-tl-slot ${children.length && open ? 'is-open' : ''}">${toggle}</span></span>${kindIcon(item.kind, timelineKinds[item.kind] ?? 'Request')}<span class="dbb-tl-name">${escape(item.label)}</span>${driverText(item)}</span>
             <div class="dbb-tl-track">
-                <span class="dbb-tl-bar is-${item.kind}" style="left:${start}%;width:max(2px, ${width}%)"></span>
+                ${
+                    item.dot
+                        ? `<span class="dbb-tl-bar is-${item.kind} is-dot" style="left:clamp(4px, ${start}%, calc(100% - 4px))"></span>`
+                        : `<span class="dbb-tl-bar is-${item.kind}" style="left:${start}%;width:max(2px, ${width}%)"></span>
+                <span class="dbb-tl-time"><span class="dbb-tl-ms">${ms(item.duration_ms)}</span>${slowest ? '<span class="dbb-tl-slowest">Slowest</span>' : ''}</span>`
+                }
             </div>
-            <div class="dbb-tl-percent">${percent(item.duration_ms, total)}</div>
+            <div class="dbb-tl-percent">${item.dot ? '' : percent(item.duration_ms, total)}</div>
             <div class="dbb-tip-source" hidden>${timelineTip(item)}</div>
         </div>`;
     }
@@ -1256,20 +1322,98 @@
         const items = timelineItems(record);
         const kinds = Object.keys(timelineKinds).filter((kind) => items.some((item) => item.kind === kind));
         const request = { label: 'Request', start_ms: 0, duration_ms: record.duration_ms, kind: 'request', params: [] };
+        const timed = items.filter((item) => !item.dot);
+        const slowest = timed.length > 1 ? timed.reduce((longest, item) => (item.duration_ms > longest.duration_ms ? item : longest)) : null;
+        const ticks = 4 * state.zoom;
         return `<div class="dbb-timeline">
             <div class="dbb-tl-head">
-                <div class="dbb-tl-legend">${kinds.map((kind) => `<span><i class="dbb-swatch is-${kind}"></i>${timelineKinds[kind]}</span>`).join('')}</div>
+                <div class="dbb-tl-legend">${kinds.map((kind) => `<span><span class="dbb-tl-icon is-${kind}">${icons[`kind-${kind}`]}</span>${timelineKinds[kind]}</span>`).join('')}</div>
                 ${boot.features?.timeline_queries ? '' : '<span class="dbb-note">Queries are in the Queries tab</span>'}
+                <div class="dbb-tl-zoom" role="group" aria-label="Timeline zoom">${zooms
+                    .map((zoom) => `<button class="dbb-action is-small" data-action="timeline-zoom" data-zoom="${zoom}" data-focus-key="zoom-${zoom}" aria-pressed="${state.zoom === zoom}">${zoom}x</button>`)
+                    .join('')}</div>
             </div>
             ${repeatedLabels(items, total)}
-            <div class="dbb-tl-row dbb-tl-axis" aria-hidden="true">
-                <span class="dbb-tl-label"></span>
-                <div class="dbb-tl-track">${[0, 0.25, 0.5, 0.75, 1].map((step) => `<span style="left:${step * 100}%">${step ? ms(total * step) : '0ms'}</span>`).join('')}</div>
-                <div class="dbb-tl-percent"></div>
+            <div class="dbb-tl-scroll" style="--dbb-tl-zoom:${state.zoom};--dbb-tl-tick:${100 / ticks}%">
+                <div class="dbb-tl-row dbb-tl-axis" aria-hidden="true">
+                    <span class="dbb-tl-label"></span>
+                    <div class="dbb-tl-track">${Array.from({ length: ticks + 1 }, (_, tick) => `<span style="left:${(tick / ticks) * 100}%">${tick ? ms((total * tick) / ticks) : '0ms'}</span>`).join('')}</div>
+                    <div class="dbb-tl-percent"></div>
+                </div>
+                ${timelineRows(timelineNodes(request, items), total, slowest)}
             </div>
-            ${[request, ...items].map((item) => timelineRow(item, total)).join('')}
             ${items.length ? '' : '<p class="dbb-empty">No measures or timed activity.</p>'}
         </div>`;
+    }
+
+    function placeDurations() {
+        const rows = [...root.querySelectorAll('.dbb-tl-row[data-tip]')]
+            .map((row) => ({
+                label: row.querySelector('.dbb-tl-label'),
+                track: row.querySelector('.dbb-tl-track'),
+                bar: row.querySelector('.dbb-tl-bar'),
+                time: row.querySelector('.dbb-tl-time'),
+            }))
+            .filter(({ time }) => time);
+        for (const { track, time } of rows) if (time.parentElement !== track) track.append(time);
+        const places = rows.map(({ track, bar, time }) => {
+            const space = track.getBoundingClientRect();
+            const box = bar.getBoundingClientRect();
+            const width = time.getBoundingClientRect().width;
+            const gap = 6;
+            if (box.right + gap + width <= space.right) return { side: 'right', left: box.right - space.left + gap };
+            if (box.left - gap - width >= space.left) return { side: 'left', left: box.left - space.left - gap - width };
+            return { side: 'name' };
+        });
+        rows.forEach(({ label, time }, index) => {
+            const { side, left } = places[index];
+            time.dataset.side = side;
+            time.style.left = side === 'name' ? '' : `${left}px`;
+            if (side === 'name') label.append(time);
+        });
+    }
+
+    const timelineResize = new ResizeObserver(placeDurations);
+    document.fonts.addEventListener('loadingdone', placeDurations);
+
+    function layoutTimeline() {
+        timelineResize.disconnect();
+        const scroller = root.querySelector('.dbb-tl-scroll');
+        if (!scroller) return;
+        placeDurations();
+        if (state.timelineScroll?.id === state.selected) scroller.scrollLeft = state.timelineScroll.left;
+        timelineResize.observe(scroller);
+    }
+
+    function redrawTimeline() {
+        const focused = document.activeElement?.dataset.focusKey;
+        root.querySelector('.dbb-timeline').outerHTML = timeline(state.records.get(state.selected));
+        hideTip();
+        layoutTimeline();
+        if (focused) root.querySelector(`[data-focus-key="${focused}"]`)?.focus({ preventScroll: true });
+    }
+
+    function visibleTrack() {
+        const scroller = root.querySelector('.dbb-tl-scroll');
+        const track = scroller.querySelector('.dbb-tl-track').getBoundingClientRect();
+        const start = track.left - scroller.getBoundingClientRect().left + scroller.scrollLeft;
+        return { scroller, width: track.width, visible: Math.min(track.width, scroller.clientWidth - start) };
+    }
+
+    function zoomTimeline(zoom) {
+        const before = visibleTrack();
+        const center = (before.scroller.scrollLeft + before.visible / 2) / before.width;
+        state.zoom = zoom;
+        save();
+        redrawTimeline();
+        const after = visibleTrack();
+        after.scroller.scrollLeft = center * after.width - after.visible / 2;
+        state.timelineScroll = { id: state.selected, left: after.scroller.scrollLeft };
+    }
+
+    function toggleTimeline(key) {
+        if (!state.timelineClosed.delete(key)) state.timelineClosed.add(key);
+        redrawTimeline();
     }
 
     function showTip(row) {
@@ -1864,6 +2008,8 @@
         if (target.dataset.action === 'run') return runQuery(Number(target.dataset.index));
         if (target.dataset.action === 'forget') return forget(target);
         if (target.dataset.action === 'more') return toggleMessage(target);
+        if (target.dataset.action === 'timeline-zoom') return zoomTimeline(Number(target.dataset.zoom));
+        if (target.dataset.action === 'timeline-toggle') return toggleTimeline(target.dataset.key);
         if (target.dataset.action === 'logs-refresh') return loadExtra('logs');
         if (target.dataset.action === 'history-more') return fetchHistory(true);
         if (target.dataset.action === 'history-clear') return clearHistory();
@@ -1977,7 +2123,15 @@
         { passive: false },
     );
 
-    root.addEventListener('scroll', (event) => (event.target.classList?.contains('dbb-tabstrip') ? markOverflow() : hideTip()), true);
+    root.addEventListener(
+        'scroll',
+        (event) => {
+            if (event.target.classList?.contains('dbb-tabstrip')) return markOverflow();
+            if (event.target.classList?.contains('dbb-tl-scroll')) state.timelineScroll = { id: state.selected, left: event.target.scrollLeft };
+            hideTip();
+        },
+        true,
+    );
 
     window.addEventListener('resize', markOverflow);
 

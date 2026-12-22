@@ -10,12 +10,17 @@ import (
 	"time"
 
 	laravel "go.laravel.com"
+	"go.laravel.com/broadcast"
 	"go.laravel.com/cache"
 	"go.laravel.com/config"
 	"go.laravel.com/db"
 	"go.laravel.com/db/sqlite"
 	"go.laravel.com/laraveltest"
+	"go.laravel.com/mail"
+	"go.laravel.com/notification"
 	"go.laravel.com/routing"
+	"go.laravel.com/slack"
+	"go.laravel.com/sms"
 	"go.laravel.com/web"
 	"go.laravel.com/webtest"
 
@@ -60,6 +65,18 @@ func hostRoutes(route *routing.Router, logger func() *slog.Logger) {
 	})
 	route.Get("/work", func(r *web.Request) *web.Response {
 		return work(r, logger())
+	})
+	route.Get("/notify", func(r *web.Request) *web.Response {
+		if err := sendConcepts(r, r.URL.Query().Get("webhook")); err != nil {
+			return web.Fail(err)
+		}
+		return web.NoContent()
+	})
+	route.Get("/lookalike", func(r *web.Request) *web.Response {
+		for _, line := range []string{"SMS sent", "Slack message posted", "broadcasting event"} {
+			logger().InfoContext(r, line)
+		}
+		return web.NoContent()
 	})
 	route.Get("/transaction", func(r *web.Request) *web.Response {
 		err := db.Transaction(r, func(ctx context.Context) error {
@@ -118,6 +135,31 @@ func work(r *web.Request, logger *slog.Logger) *web.Response {
 	debugbar.Collect(r, "payments", map[string]string{"status": "paid"})
 
 	return web.JSON(map[string]bool{"done": true})
+}
+
+type shipped struct{}
+
+func (shipped) Build() mail.Message {
+	return mail.Message{Subject: "Shipped", Text: "On its way"}
+}
+
+type team struct{ webhook string }
+
+func (t team) SlackRoute() slack.Route { return slack.Route{Webhook: t.webhook} }
+
+type deployed struct{}
+
+func (deployed) Messages(team) (notification.Messages, error) {
+	return notification.Messages{Channels: []any{slack.Message{Text: "Deployed"}}}, nil
+}
+
+func sendConcepts(ctx context.Context, webhook string) error {
+	return errors.Join(
+		mail.To(mail.Addr("taylor@example.com")).Send(ctx, shipped{}),
+		sms.To("+15555550123").Send(ctx, "Your order shipped"),
+		notification.Send(ctx, deployed{}, team{webhook}),
+		broadcast.SendNow(ctx, broadcast.Public("orders"), "OrderShipped", map[string]int{"order": 42}),
+	)
 }
 
 // recordOf reads the record that the bar stored for res.

@@ -2,6 +2,9 @@ package debugbar_test
 
 import (
 	"maps"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -74,4 +77,46 @@ func TestAnUnknownStorageStopsTheApplication(t *testing.T) {
 
 func TestTheConfigTabShowsTheConfiguration(t *testing.T) {
 	local(newApp(t, enabled)).Get("/_debugbar/config").AssertOK().AssertSee("MaxConnections")
+}
+
+func TestMailSMSSlackAndLogBroadcastsSentThroughTheFrameworkAreRecordedAsTheirConceptWithoutTheWebhook(t *testing.T) {
+	slackAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	t.Cleanup(slackAPI.Close)
+	client := newApp(t, enabled, laraveltest.Env(map[string]string{"SMS_FROM": "+15555550100", "BROADCAST_CONNECTION": "log"}))
+
+	rec := recordOf(t, client, client.Get("/notify?webhook="+url.QueryEscape(slackAPI.URL+"/services/T0/SECRET")).AssertNoContent())
+
+	got := map[string]debugbar.ActivityKind{}
+	for _, activity := range rec.Activity {
+		if activity.Kind != debugbar.ActivityHTTP {
+			got[activity.Message] = activity.Kind
+		}
+		if strings.Contains(activity.Message, "SECRET") {
+			t.Errorf("got the webhook in the message %q", activity.Message)
+		}
+		for _, field := range activity.Fields {
+			if strings.Contains(field[1], "SECRET") {
+				t.Errorf("got the webhook in %s of %q", field[0], activity.Message)
+			}
+		}
+	}
+	want := map[string]debugbar.ActivityKind{
+		"mail sent":            debugbar.ActivityMail,
+		"SMS sent":             debugbar.ActivityNotification,
+		"Slack message posted": debugbar.ActivityNotification,
+		"broadcasting event":   debugbar.ActivityBroadcast,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestAnAppLineThatOnlyLooksLikeASendStaysInTheMessages(t *testing.T) {
+	client := newApp(t, enabled)
+
+	rec := recordOf(t, client, client.Get("/lookalike").AssertNoContent())
+
+	if len(rec.Activity) != 0 || len(rec.Messages) != 3 {
+		t.Errorf("got activity %+v and messages %+v, want three messages", rec.Activity, rec.Messages)
+	}
 }

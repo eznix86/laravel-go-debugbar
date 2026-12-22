@@ -94,6 +94,11 @@ func (d *Debugbar) capture(ctx context.Context, rec *recorder, record slog.Recor
 		d.addActivity(rec, ActivityCache, record.Message, fields, at)
 	case record.Message == "mail sent":
 		d.addActivity(rec, ActivityMail, record.Message, fields, at)
+	case record.Message == "SMS sent" && fields.Value("sender") != "",
+		record.Message == "Slack message posted" && fields.Value("route") != "":
+		d.addActivity(rec, ActivityNotification, record.Message, fields, at)
+	case record.Message == "broadcasting event" && fields.Value("event") != "" && fields.Value("channels") != "":
+		d.addActivity(rec, ActivityBroadcast, record.Message, fields, at)
 	case outgoingRequest.MatchString(record.Message):
 		d.addActivity(rec, ActivityHTTP, record.Message, fields, at)
 	case record.Level >= slog.LevelError && fields.Value("type") != "":

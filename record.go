@@ -35,6 +35,9 @@ const (
 	ActivityViews      ActivityKind = "views"
 	ActivityHTTP       ActivityKind = "http"
 	ActivityExceptions ActivityKind = "exceptions"
+
+	ActivityNotification ActivityKind = "notification"
+	ActivityBroadcast    ActivityKind = "broadcast"
 )
 
 // Query is one database statement.
@@ -66,7 +69,7 @@ type MessageEntry struct {
 	Value    any     `json:"value"`
 }
 
-// Activity is a cache, mail, HTTP client, view or exception entry.
+// Activity is a cache, mail, notification, broadcast, HTTP client, view or exception entry.
 type Activity struct {
 	Kind       ActivityKind `json:"kind"`
 	Message    string       `json:"message"`
