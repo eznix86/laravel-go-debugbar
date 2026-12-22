@@ -51,6 +51,16 @@ The Issue column links the issue that tracks the missing part.
 | Stack trace of exceptions | partial | panics only: the framework logs `stack` for a panic, not for a returned error | [#7](https://github.com/eznix86/laravel-go-debugbar/issues/7) |
 | Boot phases | blocked | | [#10](https://github.com/eznix86/laravel-go-debugbar/issues/10) |
 
+## AI
+
+| Feature | Status | Notes | Issue |
+|---|---|---|---|
+| Agent runs, model calls and tool calls on the timeline, with tokens | done | nested by who called whom | |
+| AI tab: totals, then each run with its steps and tools | done | shown only when the request used AI | |
+| Embeddings, classification, images, audio, transcription | done | one row each | |
+| Prompts, answers, tool arguments and tool results | wontfix | never stored | |
+| AI runs inside queued jobs | blocked | nothing inside a job is collected yet | |
+
 ## Route, views, Inertia
 
 | Feature | Status | Note | Issue |

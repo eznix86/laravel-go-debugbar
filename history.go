@@ -61,6 +61,7 @@ func (h *History) store(ctx context.Context, rec *Record, c collected, collector
 	rec.Activity = orEmpty(c.activity)
 	rec.Measures = orEmpty(c.measures)
 	rec.Custom = orEmpty(c.custom)
+	rec.AI = c.ai.finish(rec.DurationMS)
 	for _, collector := range collectors {
 		if entry, ok := collector.Collect(rec); ok {
 			rec.Custom = pushCustom(rec.Custom, collector.Name(), entry)
@@ -187,6 +188,9 @@ func (h *History) strip(rec *Record) {
 	}
 	if h.off("inertia") {
 		rec.InertiaComponent, rec.InertiaProps, rec.InertiaPageFile = nil, nil, nil
+	}
+	if h.off("ai") {
+		rec.AI = []AISpan{}
 	}
 	rec.Activity = slices.DeleteFunc(rec.Activity, func(a Activity) bool { return h.off(string(a.Kind)) })
 }

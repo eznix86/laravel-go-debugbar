@@ -135,6 +135,7 @@ type Record struct {
 	Activity         []Activity     `json:"activity"`
 	Measures         []MeasureEntry `json:"measures"`
 	Custom           []CustomTab    `json:"custom"`
+	AI               []AISpan       `json:"ai"`
 }
 
 func newRecord(id uint64, kind Kind, method, uri string) *Record {
@@ -154,6 +155,7 @@ func newRecord(id uint64, kind Kind, method, uri string) *Record {
 		Activity:        []Activity{},
 		Measures:        []MeasureEntry{},
 		Custom:          []CustomTab{},
+		AI:              []AISpan{},
 	}
 }
 

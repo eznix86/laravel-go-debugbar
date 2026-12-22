@@ -139,7 +139,7 @@ func work(r *web.Request, logger *slog.Logger) *web.Response {
 
 type shipped struct{}
 
-func (shipped) Build() mail.Message {
+func (shipped) Build(context.Context) mail.Message {
 	return mail.Message{Subject: "Shipped", Text: "On its way"}
 }
 
@@ -149,7 +149,7 @@ func (t team) SlackRoute() slack.Route { return slack.Route{Webhook: t.webhook} 
 
 type deployed struct{}
 
-func (deployed) Messages(team) (notification.Messages, error) {
+func (deployed) Messages(context.Context, team) (notification.Messages, error) {
 	return notification.Messages{Channels: []any{slack.Message{Text: "Deployed"}}}, nil
 }
 

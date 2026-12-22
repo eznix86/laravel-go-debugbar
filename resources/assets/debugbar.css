@@ -23,6 +23,9 @@
     --dbb-tl-mail: oklch(56% 0.1 220);
     --dbb-tl-notification: oklch(62% 0.13 95);
     --dbb-tl-broadcast: oklch(57% 0.17 140);
+    --dbb-tl-agent: oklch(50% 0.21 315);
+    --dbb-tl-model: oklch(58% 0.17 278);
+    --dbb-tl-tool: oklch(56% 0.05 155);
     --dbb-activity: oklch(60.6% 0.25 292.717);
     --dbb-syntax-keyword: oklch(49.6% 0.265 301.924);
     --dbb-syntax-string: oklch(48% 0.13 163.225);
@@ -80,6 +83,9 @@
     --dbb-tl-mail: oklch(74% 0.1 220);
     --dbb-tl-notification: oklch(83% 0.15 95);
     --dbb-tl-broadcast: oklch(73% 0.19 140);
+    --dbb-tl-agent: oklch(72% 0.18 315);
+    --dbb-tl-model: oklch(74% 0.14 278);
+    --dbb-tl-tool: oklch(75% 0.06 155);
     --dbb-activity: oklch(70.2% 0.183 293.541);
     --dbb-syntax-keyword: var(--dbb-activity);
     --dbb-syntax-string: var(--dbb-ok);
@@ -509,6 +515,18 @@
     color: var(--dbb-tl-broadcast);
 }
 
+#laravel-debugbar .dbb-tl-icon.is-agent {
+    color: var(--dbb-tl-agent);
+}
+
+#laravel-debugbar .dbb-tl-icon.is-model {
+    color: var(--dbb-tl-model);
+}
+
+#laravel-debugbar .dbb-tl-icon.is-tool {
+    color: var(--dbb-tl-tool);
+}
+
 #laravel-debugbar .dbb-tl-driver {
     min-width: 0;
     overflow: hidden;
@@ -579,6 +597,122 @@
     background: var(--dbb-tl-broadcast);
 }
 
+#laravel-debugbar .dbb-tl-bar.is-agent,
+#laravel-debugbar .dbb-swatch.is-agent {
+    background: var(--dbb-tl-agent);
+}
+
+#laravel-debugbar .dbb-tl-bar.is-model,
+#laravel-debugbar .dbb-swatch.is-model {
+    background: var(--dbb-tl-model);
+}
+
+#laravel-debugbar .dbb-tl-bar.is-tool,
+#laravel-debugbar .dbb-swatch.is-tool {
+    background: var(--dbb-tl-tool);
+}
+
+#laravel-debugbar .dbb-tl-row.is-failed .dbb-tl-bar {
+    background: var(--dbb-error);
+}
+
+#laravel-debugbar .dbb-tl-row.is-failed .dbb-tl-name,
+#laravel-debugbar .dbb-tl-row.is-failed .dbb-tl-ms,
+#laravel-debugbar .dbb-ai-error,
+#laravel-debugbar .dbb-ai .is-failed > header .dbb-ai-name,
+#laravel-debugbar .dbb-ai tr.is-failed .dbb-ai-name,
+#laravel-debugbar .dbb-ai-summary .is-failed dd {
+    color: var(--dbb-error);
+}
+
+#laravel-debugbar .dbb-ai {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-block: 8px;
+}
+
+#laravel-debugbar .dbb-ai dl,
+#laravel-debugbar .dbb-ai dd {
+    margin: 0;
+}
+
+#laravel-debugbar .dbb-ai-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 32px;
+    padding: 8px 12px;
+    background: var(--dbb-raised);
+    border-radius: var(--dbb-radius);
+}
+
+#laravel-debugbar .dbb-ai dt {
+    font-size: 11px;
+    color: var(--dbb-muted);
+}
+
+#laravel-debugbar .dbb-ai-summary dd {
+    font: 500 16px/22px var(--dbb-mono);
+    font-variant-numeric: tabular-nums;
+}
+
+#laravel-debugbar .dbb-ai-run header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+#laravel-debugbar .dbb-ai-run header .dbb-tl-ms {
+    margin-inline-start: auto;
+}
+
+#laravel-debugbar .dbb-ai-run > dl {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 20px;
+    margin-block-start: 4px;
+}
+
+#laravel-debugbar .dbb-ai-run > dl div {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+}
+
+#laravel-debugbar .dbb-ai-run dd {
+    font: 12px/18px var(--dbb-mono);
+}
+
+#laravel-debugbar .dbb-ai-error {
+    margin-top: 2px;
+    word-break: break-word;
+}
+
+#laravel-debugbar .dbb-ai-run {
+    overflow-x: auto;
+}
+
+#laravel-debugbar .dbb-ai-calls th {
+    width: auto;
+}
+
+#laravel-debugbar .dbb-ai-calls th + th,
+#laravel-debugbar .dbb-ai-calls td + td {
+    width: 80px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+#laravel-debugbar .dbb-ai-calls td:first-child .dbb-tl-icon,
+#laravel-debugbar .dbb-ai-calls .dbb-ai-name,
+#laravel-debugbar .dbb-ai-calls .dbb-tl-driver {
+    display: inline-flex;
+    margin-inline-end: 6px;
+    vertical-align: middle;
+}
+
 #laravel-debugbar .dbb-tl-repeats {
     display: flex;
     flex-direction: column;
@@ -624,12 +758,21 @@
 }
 
 #laravel-debugbar .dbb-tl-row {
+    --dbb-tl-names: 292px;
     display: grid;
-    grid-template-columns: 292px minmax(0, 1fr) 68px;
+    grid-template-columns: var(--dbb-tl-names) minmax(0, 1fr) 68px;
     align-items: stretch;
-    width: calc(360px + (100cqw - 360px) * var(--dbb-tl-zoom));
+    width: calc(var(--dbb-tl-names) + 68px + (100cqw - var(--dbb-tl-names) - 68px) * var(--dbb-tl-zoom));
     border-bottom: 1px solid var(--dbb-rule);
     outline-offset: -2px;
+}
+
+#laravel-debugbar .dbb-tl-scroll:has(.dbb-tl-icon.is-agent) .dbb-tl-row {
+    --dbb-tl-names: max(292px, min(400px, 40cqw));
+}
+
+#laravel-debugbar .dbb-tl-label .dbb-tl-driver {
+    flex-shrink: 100;
 }
 
 #laravel-debugbar .dbb-tl-row:focus-visible {

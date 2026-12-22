@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/eznix86/laravel-go-debugbar.svg)](https://pkg.go.dev/github.com/eznix86/laravel-go-debugbar)
 
-![The Timeline tab, with query and HTTP bars under the request](docs/timeline.png)
+![The Timeline tab, with an AI agent run, its model calls and its tools nested under the request](docs/timeline.png)
 
 A debug bar for Laravel for Go. It shows what each request, command and job did, right in your browser. You can also pin notes to elements of a page for an AI agent to act on.
 
@@ -12,7 +12,7 @@ Looking for a debug bar for Laravel for Rust? See [laravel-rust-debugbar](https:
 
 ## Installation
 
-Add the module. It needs Laravel for Go v0.4.0 or later:
+Add the module. It needs Laravel for Go v0.5.0 or later:
 
 ```shell
 go get github.com/eznix86/laravel-go-debugbar@v0.4.0

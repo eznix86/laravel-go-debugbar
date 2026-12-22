@@ -54,6 +54,9 @@
         'kind-mail': svg('<rect x="3" y="5" width="18" height="14" rx="1"/><path d="m3 7 9 6 9-6"/>', 12),
         'kind-notification': svg('<path d="M6 9a6 6 0 0 1 12 0c0 6 2 8 2 8H4s2-2 2-8M10 21h4"/>', 12),
         'kind-broadcast': svg('<circle cx="12" cy="12" r="2"/><path d="M8 8a6 6 0 0 0 0 8M16 8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/>', 12),
+        'kind-agent': svg('<rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 8V4M2 13v3M22 13v3M9 13v1M15 13v1M10 17h4"/><circle cx="12" cy="3" r="1"/>', 12),
+        'kind-model': svg('<path d="M11 3c.8 4.500 3.5 7.200 8 8-4.500.800-7.200 3.500-8 8-.800-4.500-3.500-7.200-8-8 4.500-.800 7.200-3.500 8-8zM19 3v4M17 5h4"/>', 12),
+        'kind-tool': svg('<path d="M14.5 6.500a4 4 0 0 0-5.3 5L3.500 17.2a2.100 2.100 0 0 0 3 3l5.700-5.700a4 4 0 0 0 5-5.300l-2.600 2.600-2.400-.600-.600-2.400z"/>', 12),
     };
 
     const state = {
@@ -215,6 +218,7 @@
         counts.queries = record?.queries.length;
         counts.messages = record?.messages.length;
         counts.timeline = record ? timelineItems(record).length : 0;
+        if (record?.ai?.length) counts.ai = record.ai.filter((span) => span.parent == null).length;
         if (record?.inertia_props) counts.inertia = null;
         for (const collector of record?.custom ?? []) counts[`custom:${collector.name}`] = collector.entries.length;
         if (record?.session) counts.session = null;
@@ -231,7 +235,7 @@
         return counts;
     };
 
-    const baseTabLabels = { exceptions: 'Exceptions', inertia: 'Inertia', session: 'Session', logs: 'Logs', config: 'Config', annotations: 'Annotations', ...activityTabs };
+    const baseTabLabels = { exceptions: 'Exceptions', inertia: 'Inertia', session: 'Session', logs: 'Logs', config: 'Config', annotations: 'Annotations', ai: 'AI', ...activityTabs };
     const tabLabels = new Proxy(baseTabLabels, {
         get: (labels, tab) => labels[tab] ?? (String(tab).startsWith('custom:') ? String(tab).slice(7) : undefined),
     });
@@ -241,6 +245,7 @@
         queries: 'SQL',
         messages: 'Log',
         timeline: 'Time',
+        ai: 'AI',
         inertia: 'Props',
         cache: 'Cache',
         redis: 'Redis',
@@ -732,6 +737,8 @@
                 return messages(record);
             case 'timeline':
                 return timeline(record);
+            case 'ai':
+                return aiPanel(record);
             default:
                 return request(record);
         }
@@ -1194,7 +1201,7 @@
             .join('')}</table>`;
     }
 
-    const timelineKinds = { measure: 'Measure', query: 'Query', cache: 'Cache', http: 'HTTP', view: 'View', mail: 'Mail', notification: 'Notification', broadcast: 'Broadcast' };
+    const timelineKinds = { measure: 'Measure', query: 'Query', cache: 'Cache', http: 'HTTP', view: 'View', mail: 'Mail', notification: 'Notification', broadcast: 'Broadcast', agent: 'Agent', model: 'Model', tool: 'Tool' };
     const activityKind = { cache: 'cache', redis: 'cache', http: 'http', views: 'view', mail: 'mail', notification: 'notification', broadcast: 'broadcast' };
     const driverFields = { cache: 'store', mail: 'mailer', notification: 'sender' };
 
@@ -1224,22 +1231,88 @@
         };
     }
 
+    const aiKind = (span) => (span.kind === 'agent' || span.kind === 'tool' ? span.kind : 'model');
+    const aiMedia = (span) => !['agent', 'model', 'tool'].includes(span.kind);
+    const tokenCount = (value) => (value >= 1e6 ? `${(value / 1e6).toFixed(1)}M` : value >= 1000 ? `${(value / 1000).toFixed(1)}K` : String(value));
+    const totalTokens = (usage) => (usage ? usage.input_tokens + usage.output_tokens : 0);
+    const from = (...names) => names.filter(Boolean).join(' · ');
+
+    function aiUsage(spans, index) {
+        const span = spans[index];
+        if (span.usage || span.kind !== 'agent') return span.usage;
+        const calls = spans.filter((child) => child.parent === index && child.kind === 'model' && child.usage);
+        if (!calls.length) return null;
+        const sum = (key) => calls.reduce((total, call) => total + call.usage[key], 0);
+        return { input_tokens: sum('input_tokens'), output_tokens: sum('output_tokens'), cached_tokens: sum('cached_tokens'), reasoning_tokens: sum('reasoning_tokens') };
+    }
+
+    function aiFinish(spans, index) {
+        const span = spans[index];
+        if (span.finish_reason !== 'model') return span.finish_reason;
+        const calls = spans.filter((call) => call.parent === index && call.kind === 'model' && call.finish_reason);
+        return calls.sort((a, b) => a.start_ms - b.start_ms).at(-1)?.finish_reason ?? span.finish_reason;
+    }
+
+    function aiParams(span, usage, finish) {
+        return [
+            ['Provider', span.provider],
+            ['Model', span.model],
+            ['Input tokens', usage?.input_tokens],
+            ['Output tokens', usage?.output_tokens],
+            ['Cached tokens', usage?.cached_tokens || null],
+            ['Reasoning tokens', usage?.reasoning_tokens || null],
+            ['Finish reason', finish],
+            ['Failover', (span.failovers ?? []).join('; ')],
+            ['Waiting for approval', (span.approvals ?? []).join(', ')],
+            ['Error', span.error],
+        ].filter(([, value]) => value !== null && value !== undefined && value !== '');
+    }
+
+    function aiItems(record) {
+        const spans = record.ai ?? [];
+        const items = spans.map((span, index) => {
+            const usage = aiUsage(spans, index);
+            return {
+                label: span.name,
+                driver: span.kind === 'tool' ? '' : span.kind === 'model' ? span.provider : from(span.provider, span.model),
+                dot: span.duration_ms == null,
+                start_ms: span.start_ms,
+                duration_ms: span.duration_ms ?? 0,
+                kind: aiKind(span),
+                tokens: span.kind === 'tool' ? 0 : totalTokens(usage),
+                error: span.error,
+                ai: span.kind,
+                media: aiMedia(span),
+                params: aiParams(span, usage, aiFinish(spans, index)),
+            };
+        });
+        spans.forEach((span, index) => {
+            if (items[span.parent]) items[index].within = items[span.parent];
+        });
+        return items;
+    }
+
+    function contains(outer, inner) {
+        return !outer.dot && inner.start_ms + 0.001 >= outer.start_ms && inner.start_ms + inner.duration_ms <= outer.start_ms + outer.duration_ms + 0.001;
+    }
+
+    function containerOf(item, earlier) {
+        const run = item.ai && !item.media;
+        return earlier
+            .filter((other) => !(run && other.ai) && contains(other, item))
+            .reduce((shortest, other) => (!shortest || other.duration_ms <= shortest.duration_ms ? other : shortest), undefined);
+    }
+
     function timelineItems(record) {
         const items = [
             ...record.measures.map((measure) => ({ label: measure.label, start_ms: measure.start_ms, duration_ms: measure.duration_ms, kind: 'measure', params: measure.params ?? [] })),
             ...(record.activity ?? []).filter((entry) => activityKind[entry.kind] && isTimed(entry)).map(activityItem),
+            ...aiItems(record),
             ...(boot.features?.timeline_queries
                 ? record.queries.map((query) => ({ label: query.sql, start_ms: query.start_ms, duration_ms: query.duration_ms, kind: 'query', params: [], sql: query.sql, location: query.location }))
                 : []),
         ].sort((a, b) => a.start_ms - b.start_ms || b.duration_ms - a.duration_ms);
-        const open = [];
-        for (const item of items) {
-            const end = item.start_ms + item.duration_ms;
-            while (open.length && end > open[open.length - 1].start_ms + open[open.length - 1].duration_ms + 0.001) open.pop();
-            item.depth = open.length;
-            item.parent = open.at(-1);
-            if (!item.dot) open.push(item);
-        }
+        items.forEach((item, position) => (item.parent = item.within ?? containerOf(item, items.slice(0, position))));
         return items;
     }
 
@@ -1302,14 +1375,14 @@
         const toggle = children.length
             ? `<button type="button" class="dbb-tl-toggle" data-action="timeline-toggle" data-key="${key}" data-focus-key="timeline-${index}" aria-expanded="${open}" aria-label="${open ? 'Collapse' : 'Expand'} ${escape(item.label)}">${open ? icons.down : icons.right}</button>`
             : '';
-        return `<div class="dbb-tl-row" tabindex="0" data-tip>
+        return `<div class="dbb-tl-row ${item.error ? 'is-failed' : ''}" tabindex="0" data-tip>
             <span class="dbb-tl-label"><span class="dbb-tl-tree">${lines.map((line) => `<span class="dbb-tl-guide ${line}"></span>`).join('')}<span class="dbb-tl-slot ${children.length && open ? 'is-open' : ''}">${toggle}</span></span>${kindIcon(item.kind, timelineKinds[item.kind] ?? 'Request')}<span class="dbb-tl-name">${escape(item.label)}</span>${driverText(item)}</span>
             <div class="dbb-tl-track">
                 ${
                     item.dot
                         ? `<span class="dbb-tl-bar is-${item.kind} is-dot" style="left:clamp(4px, ${start}%, calc(100% - 4px))"></span>`
                         : `<span class="dbb-tl-bar is-${item.kind}" style="left:${start}%;width:max(2px, ${width}%)"></span>
-                <span class="dbb-tl-time"><span class="dbb-tl-ms">${ms(item.duration_ms)}</span>${slowest ? '<span class="dbb-tl-slowest">Slowest</span>' : ''}</span>`
+                <span class="dbb-tl-time"><span class="dbb-tl-ms">${ms(item.duration_ms)}${item.tokens ? ` · ${tokenCount(item.tokens)} tok` : ''}</span>${slowest ? '<span class="dbb-tl-slowest">Slowest</span>' : ''}</span>`
                 }
             </div>
             <div class="dbb-tl-percent">${item.dot ? '' : percent(item.duration_ms, total)}</div>
@@ -1322,7 +1395,8 @@
         const items = timelineItems(record);
         const kinds = Object.keys(timelineKinds).filter((kind) => items.some((item) => item.kind === kind));
         const request = { label: 'Request', start_ms: 0, duration_ms: record.duration_ms, kind: 'request', params: [] };
-        const timed = items.filter((item) => !item.dot);
+        const parents = new Set(items.map((item) => item.parent));
+        const timed = items.filter((item) => !item.dot && !(item.ai === 'agent' && parents.has(item)));
         const slowest = timed.length > 1 ? timed.reduce((longest, item) => (item.duration_ms > longest.duration_ms ? item : longest)) : null;
         const ticks = 4 * state.zoom;
         return `<div class="dbb-timeline">
@@ -1343,6 +1417,86 @@
                 ${timelineRows(timelineNodes(request, items), total, slowest)}
             </div>
             ${items.length ? '' : '<p class="dbb-empty">No measures or timed activity.</p>'}
+        </div>`;
+    }
+
+    function covered(spans) {
+        const ranges = spans.filter((span) => span.duration_ms != null).map((span) => [span.start_ms, span.start_ms + span.duration_ms]);
+        let total = 0;
+        let end = 0;
+        for (const [start, stop] of ranges.sort((a, b) => a[0] - b[0])) {
+            total += Math.max(stop - Math.max(start, end), 0);
+            end = Math.max(end, stop);
+        }
+        return total;
+    }
+
+    function aiSummary(spans) {
+        const failedRun = (span, index) => span.kind === 'agent' && spans.some((child) => child.parent === index && child.error);
+        const counted = spans.map((span, index) => (span.kind === 'agent' || aiMedia(span) ? totalTokens(aiUsage(spans, index)) : 0));
+        return [
+            ['Duration', ms(covered(spans))],
+            ['Tokens', tokenCount(counted.reduce((total, value) => total + value, 0))],
+            ['LLM calls', spans.filter((span) => span.kind === 'model').length],
+            ['Tool calls', spans.filter((span) => span.kind === 'tool').length],
+            ['Errors', spans.filter((span, index) => span.error && !failedRun(span, index)).length],
+        ];
+    }
+
+    const aiDuration = (span) => (span.duration_ms == null ? '' : ms(span.duration_ms));
+    const aiError = (span) => (span.error ? `<div class="dbb-ai-error">${escape(span.error)}</div>` : '');
+
+    function aiCalls(spans, index) {
+        const rows = spans.map((span, position) => ({ span, position })).filter(({ span }) => span.parent === index);
+        if (!rows.length) return '';
+        const count = (value) => (value ? value : '');
+        return `<table class="dbb-table dbb-ai-calls">
+            <thead><tr><th>Step or tool</th><th>Input</th><th>Output</th><th>Cached</th><th>Reasoning</th><th>Finish</th><th>Duration</th></tr></thead>
+            <tbody>${rows
+                .sort((a, b) => a.span.start_ms - b.span.start_ms)
+                .map(
+                    ({ span }) => `<tr class="${span.error ? 'is-failed' : ''}">
+                        <td>${kindIcon(aiKind(span), timelineKinds[aiKind(span)])}<span class="dbb-ai-name">${escape(span.name)}</span>${span.provider ? `<span class="dbb-tl-driver">${escape(span.provider)}</span>` : ''}${aiError(span)}</td>
+                        <td>${count(span.usage?.input_tokens)}</td>
+                        <td>${count(span.usage?.output_tokens)}</td>
+                        <td>${count(span.usage?.cached_tokens)}</td>
+                        <td>${count(span.usage?.reasoning_tokens)}</td>
+                        <td>${escape(span.finish_reason ?? '')}</td>
+                        <td>${aiDuration(span)}</td>
+                    </tr>`,
+                )
+                .join('')}</tbody></table>`;
+    }
+
+    function aiEntry(spans, index) {
+        const span = spans[index];
+        const usage = aiUsage(spans, index);
+        const caller = spans[span.parent];
+        const facts = [
+            ['Input', usage?.input_tokens],
+            ['Output', usage?.output_tokens],
+            ['Cached', usage?.cached_tokens || null],
+            ['Reasoning', usage?.reasoning_tokens || null],
+            ['Finish', aiFinish(spans, index)],
+            ['Called by tool', caller?.name],
+            ['Failover', (span.failovers ?? []).join('; ') || null],
+            ['Waiting for approval', (span.approvals ?? []).join(', ') || null],
+        ].filter(([, value]) => value !== null && value !== undefined);
+        return `<section class="dbb-ai-run ${span.error ? 'is-failed' : ''}">
+            <header>${kindIcon(aiKind(span), aiMedia(span) ? span.name : 'Agent')}<strong class="dbb-ai-name">${escape(span.name)}</strong><span class="dbb-tl-driver">${escape(from(span.provider, span.model))}</span><span class="dbb-tl-ms">${aiDuration(span)}</span></header>
+            ${facts.length ? `<dl>${facts.map(([key, value]) => `<div><dt>${key}</dt><dd>${escape(value)}</dd></div>`).join('')}</dl>` : ''}
+            ${aiError(span)}
+            ${aiCalls(spans, index)}
+        </section>`;
+    }
+
+    function aiPanel(record) {
+        const spans = record.ai ?? [];
+        return `<div class="dbb-ai">
+            <dl class="dbb-ai-summary">${aiSummary(spans)
+                .map(([key, value]) => `<div class="${key === 'Errors' && value ? 'is-failed' : ''}"><dt>${key}</dt><dd>${value}</dd></div>`)
+                .join('')}</dl>
+            ${spans.map((span, index) => (span.kind === 'agent' || aiMedia(span) ? aiEntry(spans, index) : '')).join('')}
         </div>`;
     }
 
