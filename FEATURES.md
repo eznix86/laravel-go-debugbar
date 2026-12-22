@@ -46,6 +46,8 @@ The Issue column links the issue that tracks the missing part.
 | `slog` lines at every level, with file and line | done | grouped by the package that logged them | |
 | `Dump`, `Message`, `Measure`, `StartMeasure`, `StopMeasure`, `AddError`, `Collect` | done | | |
 | Reported errors with code around the line | done | | |
+| Timeline as a trace view: fixed name column, zoom to 8x, duration by its bar, slowest badge, collapsible tree, an icon per kind | done | | |
+| Mail, notification, broadcast and cache with their driver on the timeline, dots for entries without a duration | done | SMS, Slack and the log broadcast driver | |
 | Stack trace of exceptions | partial | panics only: the framework logs `stack` for a panic, not for a returned error | [#7](https://github.com/eznix86/laravel-go-debugbar/issues/7) |
 | Boot phases | blocked | | [#10](https://github.com/eznix86/laravel-go-debugbar/issues/10) |
 
