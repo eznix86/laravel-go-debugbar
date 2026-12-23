@@ -18,6 +18,9 @@ type recorder struct {
 
 	mu        sync.Mutex
 	collected collected
+	entered   time.Time
+	left      time.Time
+	renders   []renderNote
 }
 
 type pendingMeasure struct {

@@ -49,7 +49,7 @@ func createAnnotation(t testing.TB, client *laraveltest.Client, overrides map[st
 
 func TestAnAnnotationCopiesTheFilesOfItsRecord(t *testing.T) {
 	root := t.TempDir()
-	for _, file := range []string{"resources/views/dashboard.html", "resources/js/pages/Users/Index.tsx"} {
+	for _, file := range []string{"resources/views/dashboard.html", "resources/views/orders/index.html", "resources/js/pages/Users/Index.tsx"} {
 		path := filepath.Join(root, filepath.FromSlash(file))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -66,6 +66,7 @@ func TestAnAnnotationCopiesTheFilesOfItsRecord(t *testing.T) {
 		request, viewFile, pageFile string
 	}{
 		"a rendered view":      {"/dashboard", "GET /dashboard", "resources/views/dashboard.html", ""},
+		"a view in a folder":   {"/orders", "GET /orders", "resources/views/orders/index.html", ""},
 		"an inertia page":      {"/users", "GET /users", "", "resources/js/pages/Users/Index.tsx"},
 		"a page without files": {"/json", "GET /json", "", ""},
 	}

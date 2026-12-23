@@ -91,8 +91,11 @@ func (d *Debugbar) Register(app *laravel.Registrar) error {
 	}
 	app.Assets("debugbar", files)
 	app.Bare(d.routes)
+	app.ViewFuncs(renderNotes)
 	app.Middleware(func(m *laravel.Middleware) {
 		m.Global.Prepend(CollectRequests{bar: d})
+		m.Web.Append(phaseMarker{})
+		m.API.Append(phaseMarker{})
 	})
 	app.LogHandler(func(next slog.Handler) slog.Handler {
 		return &logHandler{next: next, bar: d}

@@ -56,6 +56,8 @@
         'kind-broadcast': svg('<circle cx="12" cy="12" r="2"/><path d="M8 8a6 6 0 0 0 0 8M16 8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/>', 12),
         'kind-agent': svg('<rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 8V4M2 13v3M22 13v3M9 13v1M15 13v1M10 17h4"/><circle cx="12" cy="3" r="1"/>', 12),
         'kind-model': svg('<path d="M11 3c.8 4.500 3.5 7.200 8 8-4.500.800-7.200 3.500-8 8-.800-4.500-3.500-7.200-8-8 4.500-.800 7.200-3.500 8-8zM19 3v4M17 5h4"/>', 12),
+        'kind-middleware': svg('<path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/>', 12),
+        'kind-handler': svg('<path d="m8 6-6 6 6 6M16 6l6 6-6 6"/>', 12),
         'kind-tool': svg('<path d="M14.5 6.500a4 4 0 0 0-5.3 5L3.500 17.2a2.100 2.100 0 0 0 3 3l5.700-5.700a4 4 0 0 0 5-5.300l-2.600 2.600-2.400-.600-.600-2.400z"/>', 12),
     };
 
@@ -79,6 +81,8 @@
         sortQueries: saved.sortQueries === 'duration' ? 'duration' : 'time',
         formatSql: saved.formatSql === true,
         zoom: zooms.includes(saved.zoom) ? saved.zoom : 1,
+        timelineNames: Number.isFinite(saved.timelineNames) ? saved.timelineNames : null,
+        timelineRow: null,
         timelineClosed: new Set(),
         timelineScroll: null,
         onlyDuplicates: false,
@@ -127,6 +131,7 @@
                 sortQueries: state.sortQueries,
                 formatSql: state.formatSql,
                 zoom: state.zoom,
+                timelineNames: state.timelineNames,
             }),
         );
 
@@ -147,6 +152,7 @@
             sortQueries: 'time',
             formatSql: false,
             zoom: 1,
+            timelineNames: null,
         });
         save();
     }
@@ -1127,17 +1133,21 @@
         const groups = new Map();
         for (const entry of entries) {
             const name = entry.fields.find(([key]) => key === 'view')?.[1] ?? entry.message;
-            const group = groups.get(name) ?? { name, count: 0, total: 0, timed: false, first: entry.at_ms, file: entry.fields.find(([key]) => key === 'file')?.[1], params: entry.fields.find(([key]) => key === 'params')?.[1], data: entry.value };
+            const file = entry.fields.find(([key]) => key === 'file')?.[1];
+            const key = `${name} ${file}`;
+            const group = groups.get(key) ?? { name, count: 0, total: 0, timed: false, first: entry.at_ms, file };
             group.count += 1;
+            group.params = entry.fields.find(([key]) => key === 'params')?.[1] ?? group.params;
+            group.data = entry.value ?? group.data;
             group.total += entry.duration_ms ?? 0;
             group.timed ||= entry.duration_ms != null;
-            groups.set(name, group);
+            groups.set(key, group);
         }
         return `<table class="dbb-table">${[...groups.values()]
             .map(
                 (group) => `<tr>
                     <td class="dbb-time">${ms(group.first)}</td>
-                    <td><span class="dbb-mono">${escape(group.name)}</span>${group.file ? ` <span class="dbb-sub">${source(group.file)}</span>` : ''}${group.count > 1 ? ` <span class="dbb-pill" title="Rendered ${group.count} times">×${group.count}</span>` : ''}${group.params !== undefined ? ` <span class="dbb-pill" title="Parameters passed to the view">${escape(group.params)} params</span>` : ''}${group.data !== null && group.data !== undefined ? `<div class="dbb-json">${json(group.data, 'data', `view-${escape(group.name)}`)}</div>` : ''}</td>
+                    <td><span class="dbb-mono">${escape(group.name)}</span>${group.file ? ` <span class="dbb-sub">${source(group.file)}</span>` : ''}${group.count > 1 ? ` <span class="dbb-pill" title="Rendered ${group.count} times">×${group.count}</span>` : ''}${group.params !== undefined ? ` <span class="dbb-pill" title="Parameters passed to the view">${escape(group.params)} ${group.params === '1' ? 'param' : 'params'}</span>` : ''}${group.data !== null && group.data !== undefined ? `<div class="dbb-json">${json(group.data, 'data', `view-${escape(group.name)}`)}</div>` : ''}</td>
                     <td class="dbb-time">${group.timed ? ms(group.total) : ''}</td>
                 </tr>`,
             )
@@ -1201,7 +1211,7 @@
             .join('')}</table>`;
     }
 
-    const timelineKinds = { measure: 'Measure', query: 'Query', cache: 'Cache', http: 'HTTP', view: 'View', mail: 'Mail', notification: 'Notification', broadcast: 'Broadcast', agent: 'Agent', model: 'Model', tool: 'Tool' };
+    const timelineKinds = { middleware: 'Middleware', handler: 'Handler', measure: 'Measure', query: 'Query', cache: 'Cache', http: 'HTTP', view: 'View', mail: 'Mail', notification: 'Notification', broadcast: 'Broadcast', agent: 'Agent', model: 'Model', tool: 'Tool' };
     const activityKind = { cache: 'cache', redis: 'cache', http: 'http', views: 'view', mail: 'mail', notification: 'notification', broadcast: 'broadcast' };
     const driverFields = { cache: 'store', mail: 'mailer', notification: 'sender' };
 
@@ -1211,14 +1221,19 @@
         const field = (name) => entry.fields?.find(([key]) => key === name)?.[1];
         const concept = { mail: 'Mail', notification: 'Notification', broadcast: 'Broadcast' }[entry.kind];
         const message = entry.kind === 'http' ? entry.message.replace(/\s+\d+(?:\.\d+)?(?:µs|ms|s)$/, '') : entry.message;
+        const [label, detail] = {
+            cache: () => ['Cache', from(entry.kind === 'cache' ? entry.message.replace(/^cache\s+/i, '') : entry.message, field('store'))],
+            http: () => ['HTTP', message.replace(/^http\s+/i, '')],
+            views: () => ['View', field('view') ?? message],
+        }[entry.kind]?.() ?? [concept ?? message, ''];
         const driver = {
-            cache: () => field('store'),
             mail: () => field('mailer'),
             notification: () => (entry.message.startsWith('Slack') ? 'slack' : ['sms', field('sender')].filter(Boolean).join(' · ')),
             broadcast: () => 'log',
         }[entry.kind]?.();
         return {
-            label: concept ?? message,
+            label,
+            detail,
             driver,
             dot: entry.duration_ms == null,
             start_ms: Math.max(entry.at_ms - (entry.duration_ms ?? 0), 0),
@@ -1305,24 +1320,36 @@
 
     function timelineItems(record) {
         const items = [
+            ...(record.phases ?? []).map((phase) => ({
+                label: phase.kind === 'handler' ? 'Handler' : 'Middleware',
+                detail: phase.detail,
+                start_ms: phase.start_ms,
+                duration_ms: phase.duration_ms,
+                kind: phase.kind,
+                params: [],
+                includes: phase.includes ?? [],
+            })),
             ...record.measures.map((measure) => ({ label: measure.label, start_ms: measure.start_ms, duration_ms: measure.duration_ms, kind: 'measure', params: measure.params ?? [] })),
             ...(record.activity ?? []).filter((entry) => activityKind[entry.kind] && isTimed(entry)).map(activityItem),
             ...aiItems(record),
             ...(boot.features?.timeline_queries
-                ? record.queries.map((query) => ({ label: query.sql, start_ms: query.start_ms, duration_ms: query.duration_ms, kind: 'query', params: [], sql: query.sql, location: query.location }))
+                ? record.queries.map((query) => ({ label: 'Query', detail: query.sql.replace(/\s+/g, ' ').trim(), start_ms: query.start_ms, duration_ms: query.duration_ms, kind: 'query', params: [], sql: query.sql, location: query.location }))
                 : []),
         ].sort((a, b) => a.start_ms - b.start_ms || b.duration_ms - a.duration_ms);
         items.forEach((item, position) => (item.parent = item.within ?? containerOf(item, items.slice(0, position))));
         return items;
     }
 
+    const isPhase = (item) => item.kind === 'middleware' || item.kind === 'handler';
+
     function repeatedLabels(items, total) {
         const groups = new Map();
-        for (const item of items.filter((item) => !item.dot)) {
-            const group = groups.get(item.label) ?? { label: item.label, kind: item.kind, count: 0, total: 0 };
+        for (const item of items.filter((item) => !item.dot && !isPhase(item))) {
+            const label = item.detail ? `${item.label} ${item.detail}` : item.label;
+            const group = groups.get(label) ?? { label, kind: item.kind, count: 0, total: 0 };
             group.count += 1;
             group.total += item.duration_ms;
-            groups.set(item.label, group);
+            groups.set(label, group);
         }
         const repeated = [...groups.values()].filter((group) => group.count > 1).sort((a, b) => b.total - a.total);
         if (!repeated.length) return '';
@@ -1338,14 +1365,18 @@
 
     const driverText = (item) => (item.driver ? ` <span class="dbb-tl-driver">${escape(item.driver)}</span>` : '');
 
-    function timelineTip(item) {
+    const detailText = (item) => (item.detail ? ` <span class="dbb-tl-detail ${item.kind === 'query' ? 'is-code' : ''}">${escape(item.detail)}</span>` : '');
+
+    function timelineTip(item, self) {
         const rows = [
             ['Start', ms(item.start_ms)],
             ...(item.dot ? [] : [['Duration', ms(item.duration_ms)]]),
+            ...(self === null ? [] : [['Self time', ms(self)]]),
+            ...(item.includes?.length ? [['Includes middleware', item.includes.map(escape).join(', ')]] : []),
             ...item.params.map(([key, value]) => [key, escape(value)]),
             ...(item.location ? [['Location', escape(item.location)]] : []),
         ];
-        return `<strong class="dbb-tip-title">${item.sql ? `<code class="dbb-sql">${highlightSql(item.sql)}</code>` : escape(item.label)}${driverText(item)}</strong>
+        return `<strong class="dbb-tip-title">${item.sql ? `<code class="dbb-sql">${highlightSql(item.sql)}</code>` : escape(item.label)}${item.sql ? '' : detailText(item)}${driverText(item)}</strong>
             <dl>${rows.map(([key, value]) => `<dt>${escape(key)}</dt><dd>${value}</dd>`).join('')}</dl>`;
     }
 
@@ -1369,36 +1400,72 @@
         return row + node.children.map((child, index) => timelineRows(child, total, slowest, inherited, index === node.children.length - 1, depth + 1)).join('');
     }
 
+    function selfTime(item, children) {
+        const timed = children.map((child) => child.item).filter((child) => !child.dot);
+        if (!timed.length) return null;
+        const end = item.start_ms + item.duration_ms;
+        const inside = timed.map((child) => {
+            const start = Math.max(child.start_ms, item.start_ms);
+            return { start_ms: start, duration_ms: Math.max(Math.min(child.start_ms + child.duration_ms, end) - start, 0) };
+        });
+        return Math.max(item.duration_ms - covered(inside), 0);
+    }
+
+    function requestChips(item) {
+        if (!item.chips) return '';
+        return `<span class="dbb-tl-chip">${escape(item.chips.method)}</span><span class="dbb-status ${statusClass(item.chips.status)}">${item.chips.status}</span>`;
+    }
+
     function timelineRow({ item, index, children }, total, { key, open, lines, slowest }) {
         const start = (item.start_ms / total) * 100;
         const width = (item.duration_ms / total) * 100;
+        const spent = selfTime(item, children);
+        const self = spent !== null && spent >= 0.005 ? spent : null;
         const toggle = children.length
             ? `<button type="button" class="dbb-tl-toggle" data-action="timeline-toggle" data-key="${key}" data-focus-key="timeline-${index}" aria-expanded="${open}" aria-label="${open ? 'Collapse' : 'Expand'} ${escape(item.label)}">${open ? icons.down : icons.right}</button>`
             : '';
-        return `<div class="dbb-tl-row ${item.error ? 'is-failed' : ''}" tabindex="0" data-tip>
-            <span class="dbb-tl-label"><span class="dbb-tl-tree">${lines.map((line) => `<span class="dbb-tl-guide ${line}"></span>`).join('')}<span class="dbb-tl-slot ${children.length && open ? 'is-open' : ''}">${toggle}</span></span>${kindIcon(item.kind, timelineKinds[item.kind] ?? 'Request')}<span class="dbb-tl-name">${escape(item.label)}</span>${driverText(item)}</span>
+        const iconName = item.kind === 'request' ? item.label : timelineKinds[item.kind];
+        return `<div class="dbb-tl-row ${item.error ? 'is-failed' : ''} ${state.timelineRow === key ? 'is-selected' : ''}" tabindex="0" data-tip data-row="${key}" data-focus-key="row-${index}">
+            <span class="dbb-tl-label"><span class="dbb-tl-tree">${lines.map((line) => `<span class="dbb-tl-guide ${line}"></span>`).join('')}<span class="dbb-tl-slot ${children.length && open ? 'is-open' : ''}">${toggle}</span></span>${kindIcon(item.kind, iconName)}${requestChips(item)}<span class="dbb-tl-name">${escape(item.label)}</span>${detailText(item)}${driverText(item)}</span>
             <div class="dbb-tl-track">
                 ${
                     item.dot
                         ? `<span class="dbb-tl-bar is-${item.kind} is-dot" style="left:clamp(4px, ${start}%, calc(100% - 4px))"></span>`
                         : `<span class="dbb-tl-bar is-${item.kind}" style="left:${start}%;width:max(2px, ${width}%)"></span>
-                <span class="dbb-tl-time"><span class="dbb-tl-ms">${ms(item.duration_ms)}${item.tokens ? ` · ${tokenCount(item.tokens)} tok` : ''}</span>${slowest ? '<span class="dbb-tl-slowest">Slowest</span>' : ''}</span>`
+                <span class="dbb-tl-time"><span class="dbb-tl-ms">${ms(item.duration_ms)}${item.tokens ? `<span class="dbb-tl-tok"> · ${tokenCount(item.tokens)} tok</span>` : ''}</span>${self === null ? '' : `<span class="dbb-tl-self">self ${ms(self)}</span>`}${slowest ? '<span class="dbb-tl-slowest" title="Slowest">Slowest</span>' : ''}</span>
+                <span class="dbb-tl-edge is-left" hidden>‹ ${ms(item.duration_ms)}</span><span class="dbb-tl-edge is-right" hidden>${ms(item.duration_ms)} ›</span>`
                 }
             </div>
             <div class="dbb-tl-percent">${item.dot ? '' : percent(item.duration_ms, total)}</div>
-            <div class="dbb-tip-source" hidden>${timelineTip(item)}</div>
+            <div class="dbb-tip-source" hidden>${timelineTip(item, self)}</div>
         </div>`;
     }
+
+    function requestItem(record) {
+        const http = isRequest(record);
+        const path = (record.uri ?? '').split('?')[0];
+        return {
+            label: http ? 'Request' : record.kind === 'job' ? 'Job' : 'Command',
+            detail: http ? (record.route ?? path) : record.uri,
+            start_ms: 0,
+            duration_ms: record.duration_ms,
+            kind: 'request',
+            params: [],
+            chips: http && record.method && record.status ? { method: record.method, status: record.status } : null,
+        };
+    }
+
+    const namesDefault = 'clamp(160px, 40cqw, 292px)';
 
     function timeline(record) {
         const total = Math.max(record.duration_ms, 0.001);
         const items = timelineItems(record);
         const kinds = Object.keys(timelineKinds).filter((kind) => items.some((item) => item.kind === kind));
-        const request = { label: 'Request', start_ms: 0, duration_ms: record.duration_ms, kind: 'request', params: [] };
+        const request = requestItem(record);
         const parents = new Set(items.map((item) => item.parent));
-        const timed = items.filter((item) => !item.dot && !(item.ai === 'agent' && parents.has(item)));
+        const timed = items.filter((item) => !item.dot && !isPhase(item) && !(item.ai === 'agent' && parents.has(item)));
         const slowest = timed.length > 1 ? timed.reduce((longest, item) => (item.duration_ms > longest.duration_ms ? item : longest)) : null;
-        const ticks = 4 * state.zoom;
+        const drag = state.timelineNames ? `--dbb-tl-drag:${state.timelineNames}px;` : '';
         return `<div class="dbb-timeline">
             <div class="dbb-tl-head">
                 <div class="dbb-tl-legend">${kinds.map((kind) => `<span><span class="dbb-tl-icon is-${kind}">${icons[`kind-${kind}`]}</span>${timelineKinds[kind]}</span>`).join('')}</div>
@@ -1408,10 +1475,11 @@
                     .join('')}</div>
             </div>
             ${repeatedLabels(items, total)}
-            <div class="dbb-tl-scroll" style="--dbb-tl-zoom:${state.zoom};--dbb-tl-tick:${100 / ticks}%">
-                <div class="dbb-tl-row dbb-tl-axis" aria-hidden="true">
-                    <span class="dbb-tl-label"></span>
-                    <div class="dbb-tl-track">${Array.from({ length: ticks + 1 }, (_, tick) => `<span style="left:${(tick / ticks) * 100}%">${tick ? ms((total * tick) / ticks) : '0ms'}</span>`).join('')}</div>
+            <div class="dbb-tl-scroll" data-total="${total}" style="--dbb-tl-zoom:${state.zoom};--dbb-tl-tick:25%;${drag}">
+                <div class="dbb-tl-resizer"><div class="dbb-tl-handle" role="separator" aria-orientation="vertical" aria-label="Name column width" aria-valuemin="160" aria-valuemax="160" aria-valuenow="160" tabindex="0" data-names-handle></div></div>
+                <div class="dbb-tl-row dbb-tl-axis">
+                    <span class="dbb-tl-label"><span>Span</span><span class="dbb-tl-count">${items.length + 1} rows</span></span>
+                    <div class="dbb-tl-track" aria-hidden="true"></div>
                     <div class="dbb-tl-percent"></div>
                 </div>
                 ${timelineRows(timelineNodes(request, items), total, slowest)}
@@ -1500,42 +1568,134 @@
         </div>`;
     }
 
+    function niceStep(minimum) {
+        const power = 10 ** Math.floor(Math.log10(minimum));
+        return [1, 2, 5, 10].map((factor) => factor * power).find((step) => step >= minimum * 0.9999999);
+    }
+
+    function tickLabel(value, step) {
+        const unit = step >= 1000 ? 1000 : 1;
+        const decimals = Math.max(0, -Math.floor(Math.log10(step / unit) + 1e-9));
+        return `${(value / unit).toFixed(decimals)}${unit === 1000 ? 's' : 'ms'}`;
+    }
+
+    function placeAxis() {
+        const scroller = root.querySelector('.dbb-tl-scroll');
+        const axis = scroller?.querySelector('.dbb-tl-axis .dbb-tl-track');
+        const width = axis?.getBoundingClientRect().width;
+        if (!width) return;
+        const total = Number(scroller.dataset.total);
+        const step = niceStep((total * 80) / width);
+        scroller.style.setProperty('--dbb-tl-tick', `${(step / total) * 100}%`);
+        const count = Math.floor(total / step + 1e-9);
+        axis.innerHTML = Array.from({ length: count + 1 }, (_, tick) => `<span style="left:${((tick * step) / total) * 100}%">${tickLabel(tick * step, step)}</span>`).join('');
+        const right = axis.getBoundingClientRect().right;
+        for (const mark of axis.children) if (mark.getBoundingClientRect().right > right + 0.5) mark.style.translate = '-100% 0';
+    }
+
+    function placeHandle() {
+        const scroller = root.querySelector('.dbb-tl-scroll');
+        const handle = scroller?.querySelector('.dbb-tl-handle');
+        if (!handle) return;
+        handle.style.height = `${scroller.scrollHeight}px`;
+        handle.setAttribute('aria-valuenow', String(Math.round(namesWidth())));
+        handle.setAttribute('aria-valuemax', String(namesMax()));
+    }
+
+    const namesMax = () => Math.max(160, Math.floor(root.querySelector('.dbb-timeline').getBoundingClientRect().width / 2));
+
+    const namesWidth = () => root.querySelector('.dbb-tl-axis .dbb-tl-label').getBoundingClientRect().width;
+
+    function resizeNames(width) {
+        const scroller = root.querySelector('.dbb-tl-scroll');
+        scroller.style.setProperty('--dbb-tl-drag', `${Math.round(Math.min(Math.max(width, 160), namesMax()))}px`);
+        placeTimeline();
+    }
+
+    function keepNames() {
+        state.timelineNames = Math.round(namesWidth());
+        save();
+    }
+
+    function resetNames() {
+        root.querySelector('.dbb-tl-scroll').style.removeProperty('--dbb-tl-drag');
+        state.timelineNames = null;
+        save();
+        placeTimeline();
+    }
+
+    function fitLabel(label, time) {
+        const dropped = [];
+        for (const step of ['self', 'tokens', 'detail', 'chip', 'slowest', 'time']) {
+            if (time.getBoundingClientRect().right <= label.getBoundingClientRect().right + 0.5) return;
+            dropped.push(step);
+            label.dataset.drop = dropped.join(' ');
+        }
+    }
+
     function placeDurations() {
-        const rows = [...root.querySelectorAll('.dbb-tl-row[data-tip]')]
+        const scroller = root.querySelector('.dbb-tl-scroll');
+        if (!scroller) return;
+        const rows = [...scroller.querySelectorAll('.dbb-tl-row[data-tip]')]
             .map((row) => ({
                 label: row.querySelector('.dbb-tl-label'),
                 track: row.querySelector('.dbb-tl-track'),
                 bar: row.querySelector('.dbb-tl-bar'),
                 time: row.querySelector('.dbb-tl-time'),
+                left: row.querySelector('.dbb-tl-edge.is-left'),
+                right: row.querySelector('.dbb-tl-edge.is-right'),
             }))
             .filter(({ time }) => time);
         for (const { track, time } of rows) if (time.parentElement !== track) track.append(time);
+        const names = scroller.querySelector('.dbb-tl-label').getBoundingClientRect().right;
+        const edge = scroller.getBoundingClientRect().right;
         const places = rows.map(({ track, bar, time }) => {
             const space = track.getBoundingClientRect();
             const box = bar.getBoundingClientRect();
             const width = time.getBoundingClientRect().width;
             const gap = 6;
-            if (box.right + gap + width <= space.right) return { side: 'right', left: box.right - space.left + gap };
-            if (box.left - gap - width >= space.left) return { side: 'left', left: box.left - space.left - gap - width };
+            const from = Math.max(space.left, names);
+            const to = Math.min(space.right, edge);
+            if (box.right <= from + 0.5) return { side: 'before' };
+            if (box.left >= to - 0.5) return { side: 'after' };
+            if (box.right + gap + width <= to) return { side: 'right', left: box.right - space.left + gap };
+            if (box.left - gap - width >= from) return { side: 'left', left: box.left - space.left - gap - width };
             return { side: 'name' };
         });
-        rows.forEach(({ label, time }, index) => {
-            const { side, left } = places[index];
+        rows.forEach(({ label, time, left, right }, index) => {
+            const { side, left: at } = places[index];
             time.dataset.side = side;
-            time.style.left = side === 'name' ? '' : `${left}px`;
-            if (side === 'name') label.append(time);
+            time.style.left = at === undefined ? '' : `${at}px`;
+            label.dataset.drop = '';
+            if (side === 'name') {
+                label.append(time);
+                fitLabel(label, time);
+            }
+            left.hidden = side !== 'before';
+            right.hidden = side !== 'after';
+        });
+        rows.forEach(({ track, left, right }) => {
+            const space = track.getBoundingClientRect();
+            const room = Math.min(space.right, edge) - Math.max(space.left, names);
+            for (const mark of [left, right]) if (!mark.hidden && mark.offsetWidth > room) mark.hidden = true;
         });
     }
 
-    const timelineResize = new ResizeObserver(placeDurations);
-    document.fonts.addEventListener('loadingdone', placeDurations);
+    function placeTimeline() {
+        placeAxis();
+        placeDurations();
+        placeHandle();
+    }
+
+    const timelineResize = new ResizeObserver(placeTimeline);
+    document.fonts.addEventListener('loadingdone', placeTimeline);
 
     function layoutTimeline() {
         timelineResize.disconnect();
         const scroller = root.querySelector('.dbb-tl-scroll');
         if (!scroller) return;
-        placeDurations();
         if (state.timelineScroll?.id === state.selected) scroller.scrollLeft = state.timelineScroll.left;
+        placeTimeline();
         timelineResize.observe(scroller);
     }
 
@@ -1545,6 +1705,11 @@
         hideTip();
         layoutTimeline();
         if (focused) root.querySelector(`[data-focus-key="${focused}"]`)?.focus({ preventScroll: true });
+    }
+
+    function selectRow(key) {
+        state.timelineRow = key;
+        for (const row of root.querySelectorAll('.dbb-tl-row[data-row]')) row.classList.toggle('is-selected', row.dataset.row === key);
     }
 
     function visibleTrack() {
@@ -1578,7 +1743,8 @@
         tip.hidden = false;
         const bar = row.querySelector('.dbb-tl-bar').getBoundingClientRect();
         const box = tip.getBoundingClientRect();
-        const left = Math.min(Math.max(bar.left, 8), window.innerWidth - box.width - 8);
+        const names = row.querySelector('.dbb-tl-label').getBoundingClientRect().right;
+        const left = Math.min(Math.max(bar.left, names, 8), window.innerWidth - box.width - 8);
         const below = bar.bottom + 6;
         tip.style.left = `${left}px`;
         tip.style.top = `${below + box.height > window.innerHeight - 8 ? bar.top - box.height - 6 : below}px`;
@@ -1588,6 +1754,32 @@
         const tip = root.querySelector('.dbb-tip');
         if (tip) tip.hidden = true;
     }
+
+    let namesDrag = null;
+
+    root.addEventListener('pointerdown', (event) => {
+        const handle = event.target.closest('.dbb-tl-handle');
+        if (!handle || event.button !== 0) return;
+        namesDrag = { x: event.clientX, width: namesWidth() };
+        handle.setPointerCapture(event.pointerId);
+        event.preventDefault();
+    });
+
+    root.addEventListener('pointermove', (event) => {
+        if (namesDrag) resizeNames(namesDrag.width + event.clientX - namesDrag.x);
+    });
+
+    for (const type of ['pointerup', 'pointercancel']) {
+        root.addEventListener(type, () => {
+            if (!namesDrag) return;
+            namesDrag = null;
+            keepNames();
+        });
+    }
+
+    root.addEventListener('dblclick', (event) => {
+        if (event.target.closest('.dbb-tl-handle')) resetNames();
+    });
 
     root.addEventListener('pointerover', (event) => {
         const row = event.target.closest?.('[data-tip]');
@@ -2150,6 +2342,8 @@
             return copyText(copyable.dataset.copy, copyable);
         }
         const target = event.target.closest('button');
+        const row = event.target.closest('.dbb-tl-row[data-row]');
+        if (row && !target) return selectRow(state.timelineRow === row.dataset.row ? null : row.dataset.row);
         if (!target || target.form) return;
         if (root.dataset.dragged) {
             root.dataset.dragged = '';
@@ -2215,6 +2409,18 @@
     const menuKeys = { ArrowDown: 1, ArrowUp: -1, Home: 'first', End: 'last' };
 
     root.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && !event.target.matches('.dbb-menu-search') && root.querySelector('.dbb-tl-row.is-selected')) {
+            return selectRow(null);
+        }
+        if (event.key === 'Enter' && event.target.matches('.dbb-tl-row[data-row]')) return selectRow(event.target.dataset.row);
+        if (event.target.matches('.dbb-tl-handle')) {
+            const step = { ArrowLeft: -16, ArrowRight: 16 }[event.key];
+            const width = { Home: 160, End: namesMax() }[event.key] ?? (step === undefined ? null : namesWidth() + step * (event.shiftKey ? 4 : 1));
+            if (width === null) return;
+            event.preventDefault();
+            resizeNames(width);
+            return keepNames();
+        }
         if (event.target.matches('.dbb-picker-trigger') && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
             event.preventDefault();
             return openMenu();
@@ -2281,7 +2487,10 @@
         'scroll',
         (event) => {
             if (event.target.classList?.contains('dbb-tabstrip')) return markOverflow();
-            if (event.target.classList?.contains('dbb-tl-scroll')) state.timelineScroll = { id: state.selected, left: event.target.scrollLeft };
+            if (event.target.classList?.contains('dbb-tl-scroll')) {
+                state.timelineScroll = { id: state.selected, left: event.target.scrollLeft };
+                requestAnimationFrame(placeDurations);
+            }
             hideTip();
         },
         true,

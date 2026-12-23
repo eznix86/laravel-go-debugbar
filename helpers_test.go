@@ -43,7 +43,7 @@ func newApp(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 	return laraveltest.New(t, laravel.Options{
 		Drivers:  []db.Driver{sqlite.Driver},
 		Packages: []laravel.Package{debugbar.New()},
-		Views:    fstest.MapFS{"dashboard.html": {Data: []byte("<html><body>Hi {{.user}}</body></html>")}},
+		Views:    fstest.MapFS{"orders/index.html": {Data: []byte("orders")}, "dashboard.html": {Data: []byte("<html><body>Hi {{.user}}</body></html>")}},
 		Routes: laravel.Routes{Web: func(route *routing.Router, cfg *config.Config) {
 			hostRoutes(route, func() *slog.Logger { return logger })
 		}},
@@ -98,6 +98,7 @@ func hostRoutes(route *routing.Router, logger func() *slog.Logger) {
 			return err
 		})
 	})
+	route.Get("/orders", func(*web.Request) *web.Response { return web.View("orders.index", nil) })
 	route.Get("/dashboard", func(r *web.Request) *web.Response {
 		return web.View("dashboard", map[string]any{"user": "Taylor", "password": "secret"})
 	}).Name("dashboard")

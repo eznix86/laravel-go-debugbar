@@ -128,6 +128,10 @@ Give the notes to an agent in one of these ways:
 
 `laravel debugbar:skills` prints a skill file that teaches an agent this loop. Save it where your agent reads skills, for example `.claude/skills/laravel-go-debugbar/SKILL.md`. The commands read the storage from another process, so they need file or database storage, not memory.
 
+## Timeline
+
+The Timeline tab keeps its names in a column on the left and its bars on the right at every size. Drag the column edge to resize it, and double click the edge to reset it. A request shows Middleware before, the Handler and Middleware after. The Handler row lists the route middleware that runs inside it. Middleware the app adds to the `web` or `api` group after the package runs inside the Handler row. Add it with `m.Web.Append` or `m.API.Append`.
+
 ## Console
 
 ```shell
@@ -180,7 +184,7 @@ func (SlowRequests) Collect(rec *debugbar.Record) (any, bool) {
 - Query values show as placeholders, such as `$1`. Laravel for Go never logs bound values, and the query listener that has the connection name is an application option, not a package one. Each query shows as on the `default` connection.
 - Commands are recorded from the process's arguments, so `laravel users:import` is recorded but a command called from code inside another one is part of the caller's record.
 - Queued jobs show their name, duration and outcome, but not their queries or log lines. A package cannot tell which job a log line belongs to yet.
-- The Views tab shows the view a handler rendered with `web.View`, with its data. For an Inertia page, it shows the default root view `app`.
+- The Views tab shows the view a handler rendered with `web.View`, with its data. A view rendered to a string with `view.Render` is listed by name, without data or duration. When the name is not written in the call, the tab shows the line that rendered it. For an Inertia page, it shows the default root view `app`.
 - Memory is the process's peak, not the request's own use.
 - There is no Redis tab. Laravel for Go does not log Redis commands.
 - Annotations find component files only in a framework's development build. Vue 2 is not supported.
