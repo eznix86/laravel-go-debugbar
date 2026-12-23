@@ -86,7 +86,15 @@ func (h *History) oldestKeptID() uint64 {
 
 // Find returns the record with id.
 func (h *History) Find(ctx context.Context, id uint64) (*Record, error) {
-	return h.storage.Find(ctx, id)
+	rec, err := h.storage.Find(ctx, id)
+	if rec != nil {
+		rec.Phases = orEmpty(rec.Phases)
+		for i := range rec.Phases {
+			rec.Phases[i].Includes = orEmpty(rec.Phases[i].Includes)
+		}
+	}
+
+	return rec, err
 }
 
 // Latest returns the newest record, or nil.
@@ -96,7 +104,7 @@ func (h *History) Latest(ctx context.Context) (*Record, error) {
 		return nil, err
 	}
 
-	return h.storage.Find(ctx, summaries[0].ID)
+	return h.Find(ctx, summaries[0].ID)
 }
 
 // Summaries returns the summaries that match filter, newest first.
@@ -160,7 +168,7 @@ func (h *History) strip(rec *Record) {
 		rec.Messages = []MessageEntry{}
 	}
 	if h.off("timeline") {
-		rec.Measures = []MeasureEntry{}
+		rec.Measures, rec.Phases = []MeasureEntry{}, []Phase{}
 	}
 	if h.off("headers") {
 		rec.RequestHeaders, rec.ResponseHeaders = Pairs{}, Pairs{}
@@ -185,6 +193,13 @@ func (h *History) strip(rec *Record) {
 	}
 	if h.off("route") {
 		rec.Route, rec.Handler, rec.HandlerLocation, rec.Middleware = nil, nil, nil, []string{}
+		phases := slices.Clone(rec.Phases)
+		for i := range phases {
+			if phases[i].Kind == PhaseHandler {
+				phases[i].Detail, phases[i].Includes = "", []string{}
+			}
+		}
+		rec.Phases = phases
 	}
 	if h.off("inertia") {
 		rec.InertiaComponent, rec.InertiaProps, rec.InertiaPageFile = nil, nil, nil

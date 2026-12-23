@@ -46,7 +46,8 @@ The Issue column links the issue that tracks the missing part.
 | `slog` lines at every level, with file and line | done | grouped by the package that logged them | |
 | `Dump`, `Message`, `Measure`, `StartMeasure`, `StopMeasure`, `AddError`, `Collect` | done | | |
 | Reported errors with code around the line | done | | |
-| Timeline as a trace view: fixed name column, zoom to 8x, duration by its bar, slowest badge, collapsible tree, an icon per kind | done | | |
+| Timeline as a trace view | done | name column beside the bars at every width, drag to resize (160px to half the bar, remembered), bars scroll sideways, zoom to 8x, round time marks, duration by its bar or at the edge when off-screen, self time, slowest badge, collapsible tree, an icon per kind, click to select a row | |
+| Request phases on the timeline | done | Middleware before and after, and Handler with the middleware inside it; the handler phase also holds middleware the app adds after the package's, such as `m.Web.Append` or `m.API.Append`; records from older versions have none | |
 | Mail, notification, broadcast and cache with their driver on the timeline, dots for entries without a duration | done | SMS, Slack and the log broadcast driver | |
 | Stack trace of exceptions | partial | panics only: the framework logs `stack` for a panic, not for a returned error | [#7](https://github.com/eznix86/laravel-go-debugbar/issues/7) |
 | Boot phases | blocked | | [#10](https://github.com/eznix86/laravel-go-debugbar/issues/10) |
@@ -69,7 +70,7 @@ The Issue column links the issue that tracks the missing part.
 | Route name | done | `route_name` | |
 | Middleware list | done | | |
 | Handler file and line | blocked | the framework gives the handler's name only | [#11](https://github.com/eznix86/laravel-go-debugbar/issues/11) |
-| View rendered with `web.View`, its file | done | `r.RenderedView()` | |
+| View rendered with `web.View`, its file | done | `r.RenderedView()`; on the timeline the page view has a duration. Views rendered to a string with `view.Render` are listed with their name and call site but no duration, and the name is read from the source, so a built app without its source (such as `-trimpath`) or a name held in a variable shows `view.Render` | |
 | View data and its parameter count | done | masked, up to 64 KB | |
 | Inertia root view | partial | shown as `app` when `resources/views/app.html` exists | |
 | Inertia component, props, page file | done | | |

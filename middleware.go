@@ -63,6 +63,7 @@ func (m CollectRequests) Handle(r *web.Request, next web.Next) *web.Response {
 	stored.Environment = environment(r)
 	stored.MemoryPeakBytes = peakMemory()
 	d.route(r, stored)
+	stored.Phases = rec.phases(r.Route(), time.Now())
 	d.session(r, stored)
 
 	res.Header.Set("X-Debugbar-Id", strconv.FormatUint(stored.ID, 10))
@@ -240,7 +241,7 @@ func (d *Debugbar) route(r *web.Request, stored *Record) {
 	stored.Route = ptr(route.URI)
 	stored.RouteName = optional(route.Name)
 	stored.Handler = optional(route.Handler)
-	stored.Middleware = orEmpty(route.Middleware)
+	stored.Middleware = orEmpty(slices.DeleteFunc(slices.Clone(route.Middleware), func(name string) bool { return name == phaseMarkerName }))
 }
 
 func (d *Debugbar) session(r *web.Request, stored *Record) {
@@ -270,7 +271,9 @@ func (d *Debugbar) session(r *web.Request, stored *Record) {
 // views records the view the request rendered. Inertia renders its root view
 // itself, so an Inertia page records the default root view, app.
 func (d *Debugbar) views(r *web.Request, rec *recorder, inertiaPage bool) {
+	d.subViews(rec)
 	name, data, ok := r.RenderedView()
+	rendered := ok
 	if !ok && inertiaPage && d.viewFile("app") != "" {
 		name, ok = "app", true
 	}
@@ -285,9 +288,15 @@ func (d *Debugbar) views(r *web.Request, rec *recorder, inertiaPage bool) {
 	if value != nil {
 		fields = append(fields, [2]string{"params", strconv.Itoa(params)})
 	}
-	rec.collect(func(c *collected) {
-		c.activity = append(c.activity, Activity{Kind: ActivityViews, Message: name, Fields: fields, AtMS: rec.since(time.Now()), Value: value})
-	})
+	activity := Activity{Kind: ActivityViews, Message: name, Fields: fields, AtMS: rec.since(time.Now()), Value: value}
+	started, ended := rec.pageRender()
+	switch {
+	case rendered && !ended.IsZero() && !started.IsZero():
+		activity.AtMS, activity.DurationMS = rec.since(ended), ptr(milliseconds(ended.Sub(started)))
+	case !started.IsZero():
+		activity.AtMS = rec.since(started)
+	}
+	rec.collect(func(c *collected) { c.activity = append(c.activity, activity) })
 }
 
 // viewData returns the data a view received, masked, and how many parameters
@@ -319,7 +328,7 @@ func (d *Debugbar) viewFile(name string) string {
 	if strings.Contains(name, "::") {
 		return ""
 	}
-	file := filepath.Join("resources", "views", filepath.FromSlash(name)+".html")
+	file := filepath.Join("resources", "views", filepath.FromSlash(strings.ReplaceAll(name, ".", "/"))+".html")
 	if _, err := os.Stat(filepath.Join(d.root, file)); err != nil {
 		return ""
 	}
@@ -432,4 +441,33 @@ func environment(r *web.Request) map[string]any {
 		"debug":           cfg.App.Debug,
 		"url":             cfg.App.URL,
 	}
+}
+
+func (d *Debugbar) subViews(rec *recorder) {
+	for _, note := range rec.subViews() {
+		name := note.site.name
+		if slices.ContainsFunc(d.cfg.ViewExclude, func(prefix string) bool { return strings.HasPrefix(name, prefix) }) {
+			continue
+		}
+		fields := Pairs{{"view", name}}
+		file := d.location(note.site)
+		if name != unnamedRender {
+			file = d.viewFile(name)
+		}
+		if file != "" {
+			fields = append(fields, [2]string{"file", file})
+		}
+		rec.collect(func(c *collected) {
+			c.activity = append(c.activity, Activity{Kind: ActivityViews, Message: name, Fields: fields, AtMS: rec.since(note.at)})
+		})
+	}
+}
+
+func (d *Debugbar) location(site *renderSite) string {
+	file := site.file
+	if relative, err := filepath.Rel(d.root, file); err == nil && !strings.HasPrefix(relative, "..") {
+		file = relative
+	}
+
+	return filepath.ToSlash(file) + ":" + strconv.Itoa(site.line)
 }
