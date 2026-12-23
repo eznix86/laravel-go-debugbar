@@ -3,7 +3,7 @@ module github.com/eznix86/laravel-go-debugbar
 go 1.27
 
 require (
-	github.com/chromedp/cdproto v0.161.4
+	github.com/chromedp/cdproto v0.162.6
 	github.com/chromedp/chromedp v0.24.8
 	go.laravel.com v0.5.0
 	golang.org/x/sys v0.51.0
