@@ -47,11 +47,7 @@ func (m CollectRequests) Handle(r *web.Request, next web.Next) *web.Response {
 
 	started := time.Now()
 	rec := newRecorder(d.cfg.Enabled)
-	stored := newRecord(d.history.nextID(), KindRequest, r.Method, r.URL.RequestURI())
-	stored.IP = ptr(r.IP())
-	stored.RequestHeaders = d.headers(r.Header)
-	stored.Cookies = d.cookies(r.Cookies())
-	stored.RequestBody = d.body(r)
+	stored := d.requestRecord(r)
 	stacked := stackedIDs(r)
 
 	res := next(r.WithContext(withRecorder(r, rec)))
@@ -59,6 +55,28 @@ func (m CollectRequests) Handle(r *web.Request, next web.Next) *web.Response {
 		return res
 	}
 	stored.DurationMS = milliseconds(time.Since(started))
+	media := d.recordResponse(r, res, rec, stored)
+	if media == "text/html" && d.cfg.Inject && res.Body != nil {
+		d.inject(r, res, stored.ID, stacked)
+	}
+	passStack(res, stored, stacked, media)
+	d.addTimingHeaders(res, stored, rec)
+	d.saveWhenSent(r, res, stored, rec, started)
+
+	return res
+}
+
+func (d *Debugbar) requestRecord(r *web.Request) *Record {
+	stored := newRecord(d.history.nextID(), KindRequest, r.Method, r.URL.RequestURI())
+	stored.IP = ptr(r.IP())
+	stored.RequestHeaders = d.headers(r.Header)
+	stored.Cookies = d.cookies(r.Cookies())
+	stored.RequestBody = d.body(r)
+
+	return stored
+}
+
+func (d *Debugbar) recordResponse(r *web.Request, res *web.Response, rec *recorder, stored *Record) string {
 	stored.Status = statusOr(res.Status, http.StatusOK)
 	stored.Environment = environment(r)
 	stored.MemoryPeakBytes = peakMemory()
@@ -78,10 +96,11 @@ func (m CollectRequests) Handle(r *web.Request, next web.Next) *web.Response {
 		}
 	}
 	d.views(r, rec, page != nil && media == "text/html")
-	if media == "text/html" && d.cfg.Inject && res.Body != nil {
-		d.inject(r, res, stored.ID, stacked)
-	}
 
+	return media
+}
+
+func passStack(res *web.Response, stored *Record, stacked []uint64, media string) {
 	switch {
 	case stored.Status >= 300 && stored.Status < 400:
 		ids := make([]string, 0, len(stacked)+1)
@@ -92,14 +111,12 @@ func (m CollectRequests) Handle(r *web.Request, next web.Next) *web.Response {
 	case len(stacked) > 0 && media == "text/html":
 		res.Header.Add("Set-Cookie", stackCookie+"=; Path=/; Max-Age=0")
 	}
+}
 
+func (d *Debugbar) addTimingHeaders(res *web.Response, stored *Record, rec *recorder) {
 	if d.cfg.ServerTiming {
-		database := 0.0
-		rec.collect(func(c *collected) {
-			for _, q := range c.queries {
-				database += q.DurationMS
-			}
-		})
+		var database float64
+		rec.collect(func(c *collected) { database = queryTime(c.queries) })
 		res.Header.Set("Server-Timing", fmt.Sprintf("app;dur=%.2f, db;dur=%.2f", stored.DurationMS, database))
 	}
 	if d.cfg.Clockwork {
@@ -107,7 +124,9 @@ func (m CollectRequests) Handle(r *web.Request, next web.Next) *web.Response {
 		res.Header.Set("X-Clockwork-Version", "9")
 		res.Header.Set("X-Clockwork-Path", "/__clockwork/")
 	}
+}
 
+func (d *Debugbar) saveWhenSent(r *web.Request, res *web.Response, stored *Record, rec *recorder, started time.Time) {
 	save := func(ctx context.Context) {
 		if err := d.history.store(ctx, stored, rec.take(), d.cfg.Collectors); err != nil {
 			slog.WarnContext(ctx, "The debugbar couldn't store a request", "error", err)
@@ -115,14 +134,12 @@ func (m CollectRequests) Handle(r *web.Request, next web.Next) *web.Response {
 	}
 	if res.Body != nil {
 		save(r)
-		return res
+		return
 	}
 	r.AfterResponse(func() {
 		stored.DurationMS = milliseconds(time.Since(started))
 		save(context.WithoutCancel(r))
 	})
-
-	return res
 }
 
 func statusOr(status, fallback int) int {
@@ -211,26 +228,46 @@ func (d *Debugbar) body(r *web.Request) any {
 		value = fields
 	}
 
-	return d.mask(value)
+	return maskWhere(value, d.isBodySecret)
 }
 
-func (d *Debugbar) mask(value any) any {
+func (d *Debugbar) isBodySecret(key string) bool {
+	return slices.ContainsFunc(maskedFields, func(field string) bool { return strings.EqualFold(field, key) }) || d.cfg.masks(key)
+}
+
+func (d *Debugbar) isSessionSecret(key string) bool {
+	lower := strings.ToLower(key)
+
+	return d.cfg.masks(key) || slices.ContainsFunc(sessionSecretNames, func(secret string) bool { return strings.Contains(lower, secret) })
+}
+
+func maskWhere(value any, secret func(key string) bool) any {
 	switch value := value.(type) {
 	case map[string]any:
-		for key, inner := range value {
-			if slices.ContainsFunc(maskedFields, func(field string) bool { return strings.EqualFold(field, key) }) || d.cfg.masks(key) {
-				value[key] = mask
-			} else {
-				value[key] = d.mask(inner)
-			}
-		}
+		return maskMap(value, secret)
 	case []any:
+		copied := make([]any, len(value))
 		for i, inner := range value {
-			value[i] = d.mask(inner)
+			copied[i] = maskWhere(inner, secret)
 		}
+
+		return copied
 	}
 
 	return value
+}
+
+func maskMap(values map[string]any, secret func(key string) bool) map[string]any {
+	masked := make(map[string]any, len(values))
+	for key, value := range values {
+		if secret(key) {
+			masked[key] = mask
+			continue
+		}
+		masked[key] = maskWhere(value, secret)
+	}
+
+	return masked
 }
 
 func (d *Debugbar) route(r *web.Request, stored *Record) {
@@ -250,7 +287,7 @@ func (d *Debugbar) session(r *web.Request, stored *Record) {
 	}
 	s := r.Session()
 	if d.cfg.CollectSession {
-		stored.Session = d.maskedSession(s.All())
+		stored.Session = maskMap(s.All(), d.isSessionSecret)
 	}
 	if d.cfg.CollectUser {
 		if id := s.Get(session.UserIDKey); id != nil && id != "" {
@@ -263,37 +300,6 @@ func (d *Debugbar) session(r *web.Request, stored *Record) {
 
 var sessionSecretNames = []string{"password", "token", "secret", "api_key", "credentials"}
 
-func (d *Debugbar) maskedSession(values map[string]any) map[string]any {
-	masked := make(map[string]any, len(values))
-	for key, value := range values {
-		lower := strings.ToLower(key)
-		switch {
-		case d.cfg.masks(key) || slices.ContainsFunc(sessionSecretNames, func(secret string) bool { return strings.Contains(lower, secret) }):
-			masked[key] = mask
-		default:
-			masked[key] = d.maskedSessionValue(value)
-		}
-	}
-
-	return masked
-}
-
-func (d *Debugbar) maskedSessionValue(value any) any {
-	switch value := value.(type) {
-	case map[string]any:
-		return d.maskedSession(value)
-	case []any:
-		copied := make([]any, len(value))
-		for i, inner := range value {
-			copied[i] = d.maskedSessionValue(inner)
-		}
-
-		return copied
-	}
-
-	return value
-}
-
 // views records the view the request rendered. Inertia renders its root view
 // itself, so an Inertia page records the default root view, app.
 func (d *Debugbar) views(r *web.Request, rec *recorder, inertiaPage bool) {
@@ -303,7 +309,7 @@ func (d *Debugbar) views(r *web.Request, rec *recorder, inertiaPage bool) {
 	if !ok && inertiaPage && d.viewFile("app") != "" {
 		name, ok = "app", true
 	}
-	if !ok || slices.ContainsFunc(d.cfg.ViewExclude, func(prefix string) bool { return strings.HasPrefix(name, prefix) }) {
+	if !ok || d.cfg.excludesView(name) {
 		return
 	}
 	fields := Pairs{{"view", name}}
@@ -322,7 +328,7 @@ func (d *Debugbar) views(r *web.Request, rec *recorder, inertiaPage bool) {
 	case !started.IsZero():
 		activity.AtMS = rec.since(started)
 	}
-	rec.collect(func(c *collected) { c.activity = append(c.activity, activity) })
+	rec.addActivity(activity)
 }
 
 // viewData returns the data a view received, masked, and how many parameters
@@ -339,7 +345,7 @@ func (d *Debugbar) viewData(data any) (any, int) {
 	if json.Unmarshal(encoded, &value) != nil {
 		return nil, 0
 	}
-	value = d.mask(value)
+	value = maskWhere(value, d.isBodySecret)
 	switch value := value.(type) {
 	case map[string]any:
 		return value, len(value)
@@ -472,7 +478,7 @@ func environment(r *web.Request) map[string]any {
 func (d *Debugbar) subViews(rec *recorder) {
 	for _, note := range rec.subViews() {
 		name := note.site.name
-		if slices.ContainsFunc(d.cfg.ViewExclude, func(prefix string) bool { return strings.HasPrefix(name, prefix) }) {
+		if d.cfg.excludesView(name) {
 			continue
 		}
 		fields := Pairs{{"view", name}}
@@ -483,9 +489,7 @@ func (d *Debugbar) subViews(rec *recorder) {
 		if file != "" {
 			fields = append(fields, [2]string{"file", file})
 		}
-		rec.collect(func(c *collected) {
-			c.activity = append(c.activity, Activity{Kind: ActivityViews, Message: name, Fields: fields, AtMS: rec.since(note.at)})
-		})
+		rec.addActivity(Activity{Kind: ActivityViews, Message: name, Fields: fields, AtMS: rec.since(note.at)})
 	}
 }
 

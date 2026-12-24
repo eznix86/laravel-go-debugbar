@@ -79,10 +79,6 @@ func (r *recorder) take() collected {
 	return taken
 }
 
-func record(ctx context.Context, add func(r *recorder, c *collected)) {
-	rec := recorderFrom(ctx)
-	if rec == nil {
-		return
-	}
-	rec.collect(func(c *collected) { add(rec, c) })
+func (r *recorder) addActivity(activity Activity) {
+	r.collect(func(c *collected) { c.activity = append(c.activity, activity) })
 }
