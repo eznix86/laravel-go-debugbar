@@ -36,6 +36,7 @@ type Config struct {
 	CollectConfig      bool     // DEBUGBAR_COLLECT_CONFIG
 	LogTail            bool     // DEBUGBAR_LOG_TAIL
 	LogTailLines       int      // DEBUGBAR_LOG_TAIL_LINES
+	HideSecrets        bool     // DEBUGBAR_HIDE_SECRETS
 	Masked             []string // DEBUGBAR_MASKED
 	ViewExclude        []string // DEBUGBAR_VIEW_EXCLUDE
 
@@ -88,6 +89,7 @@ func readConfig(env *config.Env, app *config.Config) Config {
 		CollectConfig:      env.Bool("DEBUGBAR_COLLECT_CONFIG", true),
 		LogTail:            env.Bool("DEBUGBAR_LOG_TAIL", true),
 		LogTailLines:       env.Int("DEBUGBAR_LOG_TAIL_LINES", 124),
+		HideSecrets:        env.Bool("DEBUGBAR_HIDE_SECRETS", false),
 		Masked:             list(env, "DEBUGBAR_MASKED"),
 		ViewExclude:        list(env, "DEBUGBAR_VIEW_EXCLUDE"),
 		SlowQueryMS:        env.Int("DEBUGBAR_SLOW_QUERY_MS", 100),
@@ -129,9 +131,25 @@ func (c Config) excludesView(name string) bool {
 }
 
 func (c Config) masks(name string) bool {
-	return slices.ContainsFunc(append(alwaysMasked, c.Masked...), func(masked string) bool {
-		return strings.EqualFold(masked, name)
-	})
+	return namedIn(c.Masked, name) || c.HideSecrets && namedIn(alwaysMasked, name)
+}
+
+func (c Config) masksField(name string) bool {
+	return c.masks(name) || c.HideSecrets && namedIn(maskedFields, name)
+}
+
+func (c Config) masksSessionKey(name string) bool {
+	lower := strings.ToLower(name)
+
+	return c.masks(name) || c.HideSecrets && slices.ContainsFunc(sessionSecretNames, func(secret string) bool { return strings.Contains(lower, secret) })
+}
+
+func (c Config) masksCookie(name string) bool {
+	return c.masks(name) || c.HideSecrets && (strings.HasSuffix(name, "_session") || strings.EqualFold(name, "xsrf-token"))
+}
+
+func namedIn(names []string, name string) bool {
+	return slices.ContainsFunc(names, func(candidate string) bool { return strings.EqualFold(candidate, name) })
 }
 
 func (c Config) editorRoot(root string) string {

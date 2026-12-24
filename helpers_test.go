@@ -35,6 +35,8 @@ const page = "<html><body><h1>Hello</h1></body></html>"
 
 var enabled = laraveltest.Env(map[string]string{"DEBUGBAR_ENABLED": "true"})
 
+var hideSecrets = laraveltest.Env(map[string]string{"DEBUGBAR_HIDE_SECRETS": "true"})
+
 func newApp(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 	t.Helper()
 
@@ -129,6 +131,7 @@ func hostRoutes(route *routing.Router, logger func() *slog.Logger) {
 	route.Get("/dashboard", func(r *web.Request) *web.Response {
 		return web.View("dashboard", map[string]any{"user": "Taylor", "password": "secret"})
 	}).Name("dashboard")
+	route.Post("/signup", func(r *web.Request) *web.Response { return web.NoContent() })
 	route.Get("/users", func(r *web.Request) *web.Response {
 		return web.JSON(map[string]any{"component": "Users/Index", "props": map[string]any{}}).WithHeader("X-Inertia", "true")
 	})

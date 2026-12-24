@@ -148,7 +148,7 @@ func newCleaner(ctx context.Context) cleaner {
 		bar = &Debugbar{}
 	}
 
-	return cleaner{secret: bar.isBodySecret, keys: configuredKeys(ctx)}
+	return cleaner{secret: bar.cfg.masksField, keys: configuredKeys(ctx)}
 }
 
 func (c cleaner) text(text string) string {

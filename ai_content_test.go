@@ -142,18 +142,18 @@ func contentRoutes(route *routing.Router, _ *config.Config) {
 	})
 }
 
-func newContentApp(t testing.TB) *laraveltest.Client {
+func newContentApp(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 	t.Helper()
 
 	return laraveltest.New(t, laravel.Options{
 		Packages:    []laravel.Package{debugbar.New()},
 		AIProviders: map[string]ai.TextProvider{"chatty": chatty{}},
 		Routes:      laravel.Routes{Web: contentRoutes},
-	}, enabled, laraveltest.Env(map[string]string{
+	}, append([]laraveltest.Option{enabled, laraveltest.Env(map[string]string{
 		"DEBUGBAR_STORAGE":  "memory",
 		"AI_PROVIDER":       "chatty",
 		"ANTHROPIC_API_KEY": configuredKey,
-	}))
+	})}, with...)...)
 }
 
 func contents(spans []debugbar.AISpan, kind debugbar.AIKind) []debugbar.AIContent {
@@ -200,7 +200,7 @@ func modelsUnder(spans []debugbar.AISpan, run string) []debugbar.AIContent {
 }
 
 func TestAToolRecordsItsArgumentsAndItsResult(t *testing.T) {
-	spans := aiOf(t, newContentApp(t), "/orders").AI
+	spans := aiOf(t, newContentApp(t, hideSecrets), "/orders").AI
 
 	tool := contents(spans, debugbar.AITool)
 
@@ -291,7 +291,7 @@ func TestAStreamedRunRecordsTheSameContentAsASyncOne(t *testing.T) {
 }
 
 func TestAKeyThatTheBarMasksIsMaskedAtAnyDepthOfAToolArgument(t *testing.T) {
-	spans := aiOf(t, newContentApp(t), "/orders").AI
+	spans := aiOf(t, newContentApp(t, hideSecrets), "/orders").AI
 
 	arguments := valueOf(t, contents(spans, debugbar.AITool)[0].Input, "Arguments")
 
@@ -312,7 +312,7 @@ func TestAnAPIKeyInThePromptIsMasked(t *testing.T) {
 }
 
 func TestAKeyInATextThatIsJSONIsMasked(t *testing.T) {
-	spans := aiOf(t, newContentApp(t), "/written").AI
+	spans := aiOf(t, newContentApp(t, hideSecrets), "/written").AI
 
 	prompt := valueOf(t, contents(spans, debugbar.AIModel)[0].Input, "User")
 
@@ -392,4 +392,51 @@ func jsonEqual(a, b any) bool {
 	right, _ := json.Marshal(b)
 
 	return string(left) == string(right)
+}
+
+func TestAToolShowsItsArgumentsAndResultInFullByDefaultButNotAnAPIKeyInAText(t *testing.T) {
+	spans := aiOf(t, newContentApp(t), "/orders").AI
+
+	tool := contents(spans, debugbar.AITool)[0]
+
+	wantArguments := map[string]any{"order": float64(7), "api_key": "hunter2", "customer": map[string]any{"profile": []any{map[string]any{"token": "abc"}}}}
+	wantResult := map[string]any{"status": "shipped", "token": "tok-secret", "note": "ask " + maskedValue}
+	if got := valueOf(t, tool.Input, "Arguments"); !jsonEqual(got, wantArguments) {
+		t.Fatalf("got arguments %v, want %v", got, wantArguments)
+	}
+	if got := valueOf(t, tool.Output, "Result"); !jsonEqual(got, wantResult) {
+		t.Fatalf("got result %v, want %v", got, wantResult)
+	}
+}
+
+func TestATextThatIsJSONShowsItsTokenByDefault(t *testing.T) {
+	spans := aiOf(t, newContentApp(t), "/written").AI
+
+	prompt := valueOf(t, contents(spans, debugbar.AIModel)[0].Input, "User")
+
+	if want := map[string]any{"order": float64(7), "token": "abc"}; !jsonEqual(prompt, want) {
+		t.Fatalf("got %v, want %v", prompt, want)
+	}
+}
+
+func TestANameInDebugbarMaskedHidesAToolArgumentWhileSecretsAreShown(t *testing.T) {
+	masked := laraveltest.Env(map[string]string{"DEBUGBAR_MASKED": "api_key"})
+	spans := aiOf(t, newContentApp(t, masked), "/orders").AI
+
+	arguments := valueOf(t, contents(spans, debugbar.AITool)[0].Input, "Arguments")
+
+	want := map[string]any{"order": float64(7), "api_key": maskedValue, "customer": map[string]any{"profile": []any{map[string]any{"token": "abc"}}}}
+	if !jsonEqual(arguments, want) {
+		t.Fatalf("got %v, want %v", arguments, want)
+	}
+}
+
+func TestAnAPIKeyInThePromptIsMaskedWhenSecretsAreHidden(t *testing.T) {
+	spans := aiOf(t, newContentApp(t, hideSecrets), "/leaky").AI
+
+	prompt := valueOf(t, contents(spans, debugbar.AIModel)[0].Input, "User")
+
+	if prompt != "use "+maskedValue+" and "+maskedValue {
+		t.Fatalf("got %q", prompt)
+	}
 }
