@@ -15,7 +15,7 @@ The Issue column links the issue that tracks the missing part.
 
 | Feature | Status | Note | Issue |
 | --- | --- | --- | --- |
-| Toolbar, tabs, themes, docking, settings | done | the same `debugbar.js` and `debugbar.css` | |
+| Toolbar, tabs, themes, docking, settings | done | one `debugbar.js` file, with its CSS inside, from laravel-debugbar-ui | |
 | Inject before `</body>`, turn injection off | done | `DEBUGBAR_INJECT` | |
 | Route prefix, domain, extra middleware | done | `DEBUGBAR_ROUTE_PREFIX`, `DEBUGBAR_ROUTE_DOMAIN`, `Config.RouteMiddleware` | |
 | Capture XHR and fetch requests | done | `X-Debugbar-Id` | |
@@ -136,7 +136,7 @@ The Issue column links the issue that tracks the missing part.
 
 ## Annotations
 
-Click an element on the page, write a note, and give it to an AI agent. Built into `debugbar.js`: plain JS, no Vite, no new dependency.
+Click an element on the page, write a note, and give it to an AI agent. Part of the bar in `debugbar.js`. It needs no extra dependency.
 
 | Feature | Status | Note | Issue |
 | --- | --- | --- | --- |

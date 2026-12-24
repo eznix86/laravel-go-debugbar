@@ -2,8 +2,14 @@ package debugbar_test
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"go.laravel.com/event"
+	"go.laravel.com/laraveltest"
+	"go.laravel.com/queue"
 
 	debugbar "github.com/eznix86/laravel-go-debugbar"
 )
@@ -212,4 +218,41 @@ func TestARenderedViewIsRecordedWithItsMaskedDataAndTheRouteName(t *testing.T) {
 	if view.Message != "dashboard" || view.Fields.Value("params") != "2" || data["user"] != "Taylor" || data["password"] != "••••••" {
 		t.Fatalf("got %+v, want the view with 2 params and the password masked", view)
 	}
+}
+
+func TestAProcessedJobIsRecordedAsAJobWithItsNameAndDetails(t *testing.T) {
+	client := newApp(t, enabled)
+	processed := queue.JobProcessed{
+		Job:      queue.JobInfo{ID: "7", Name: `App\Jobs\Ship`, Connection: "redis", Queue: "high", Attempt: 2},
+		Outcome:  queue.Failed,
+		Duration: 40 * time.Millisecond,
+	}
+
+	err := event.Dispatch(client.Context(), processed)
+	got := onlyRecord(t, client)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Kind != debugbar.KindJob || got.Method != "JOB" || got.URI != `App\Jobs\Ship` || got.Status != 1 {
+		t.Errorf("got %s %s %s %d, want a failed job record named App\\Jobs\\Ship", got.Kind, got.Method, got.URI, got.Status)
+	}
+	want := debugbar.Pairs{{"id", "7"}, {"connection", "redis"}, {"queue", "high"}, {"attempt", "2"}, {"outcome", "failed"}}
+	if !slices.Equal(got.Details, want) {
+		t.Errorf("got details %v, want %v", got.Details, want)
+	}
+}
+
+func onlyRecord(t testing.TB, client *laraveltest.Client) debugbar.Record {
+	t.Helper()
+
+	local := client.WithIP("127.0.0.1")
+	listed := local.Get("/_debugbar/requests").AssertOK().JSON[[]struct {
+		ID uint64 `json:"id"`
+	}]()
+	if len(listed) != 1 {
+		t.Fatalf("got %d records, want 1", len(listed))
+	}
+
+	return local.Get("/_debugbar/requests/" + strconv.FormatUint(listed[0].ID, 10)).AssertOK().JSON[debugbar.Record]()
 }

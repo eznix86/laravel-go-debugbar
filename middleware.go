@@ -377,11 +377,12 @@ func inertiaPage(media string, res *web.Response) map[string]any {
 
 func (d *Debugbar) inject(r *web.Request, res *web.Response, id uint64, stacked []uint64) {
 	boot, err := json.Marshal(map[string]any{
-		"id":      id,
-		"editor":  d.cfg.Editor,
-		"root":    d.cfg.editorRoot(d.root),
-		"prefix":  d.cfg.RoutePrefix,
-		"stacked": orEmpty(stacked),
+		"id":       id,
+		"language": "go",
+		"editor":   d.cfg.Editor,
+		"root":     d.cfg.editorRoot(d.root),
+		"prefix":   d.cfg.RoutePrefix,
+		"stacked":  orEmpty(stacked),
 		"features": map[string]bool{
 			"logs":             d.cfg.LogTail,
 			"config":           d.cfg.CollectConfig,
@@ -395,8 +396,7 @@ func (d *Debugbar) inject(r *web.Request, res *web.Response, id uint64, stacked 
 		return
 	}
 	snippet := fmt.Appendf(nil,
-		`<link rel="stylesheet" href="%s"><script>window.__debugbar = %s;</script><script src="%s" defer></script>`,
-		view.VendorAsset(r, "debugbar", "debugbar.css"),
+		`<script>window.__debugbar = %s;</script><script src="%s" defer></script>`,
 		bytes.ReplaceAll(boot, []byte("</"), []byte(`<\/`)),
 		view.VendorAsset(r, "debugbar", "debugbar.js"),
 	)

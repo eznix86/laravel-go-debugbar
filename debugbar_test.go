@@ -28,6 +28,8 @@ func TestAPageGetsTheBarBeforeTheClosingBodyTag(t *testing.T) {
 	client.Get("/page").AssertOK().
 		AssertSee(`<script>window.__debugbar = {`).
 		AssertSee(`"prefix":"/_debugbar"`).
+		AssertSee(`"language":"go"`).
+		AssertDontSee(`rel="stylesheet"`).
 		AssertSee(`defer></script></body>`)
 }
 
@@ -37,11 +39,11 @@ func TestJSONResponsesAreLeftAlone(t *testing.T) {
 	client.Get("/json").AssertOK().AssertJSON(map[string]any{"ok": true}).AssertHeaderPresent("X-Debugbar-Id")
 }
 
-func TestTheBarServesItsAssets(t *testing.T) {
+func TestTheBarServesOneScriptAndNoStylesheet(t *testing.T) {
 	client := newApp(t, enabled)
 
 	client.Get("/vendor/debugbar/debugbar.js").AssertOK()
-	client.Get("/vendor/debugbar/debugbar.css").AssertOK()
+	client.Get("/vendor/debugbar/debugbar.css").AssertNotFound()
 }
 
 func TestTheBarIsOffWhileTesting(t *testing.T) {
