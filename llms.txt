@@ -1,0 +1,78 @@
+# Debugbar for Laravel for Go
+
+> A debug bar for Laravel for Go. It records what each request, console command and queued job did: queries, logs, errors, timeline and AI calls. The developer reads it in the browser. You read the same records with console commands.
+
+These instructions are for a coding agent that works in the developer's app. It is a tool for development only. Never turn it on in production.
+
+## Install it
+
+1. Check that `go.mod` requires `go.laravel.com` v0.5.0 or later. If it is older, stop and tell the developer.
+2. Run `go get github.com/eznix86/laravel-go-debugbar@latest`.
+3. In `bootstrap/app.go`, import the package and add it to `Packages` in `laravel.Options`. Keep the packages that are already there:
+
+```go
+import debugbar "github.com/eznix86/laravel-go-debugbar"
+
+Packages: []laravel.Package{debugbar.New()},
+```
+
+4. Run `go build ./...`.
+
+The bar is on when `APP_DEBUG=true` and `APP_ENV` is not `production` or `testing`. Do not change `.env` without asking.
+
+## Check that it works
+
+1. Start the app the way the project does it. If it already runs, use it as it is, after it has rebuilt.
+2. Load a page and read the response headers:
+
+```shell
+curl -s -o /dev/null -D - http://localhost:8000/
+```
+
+Use the port of the app. `X-Debugbar-Id` is the ID of the record. If the header is missing, the bar is off: check `APP_DEBUG`, `APP_ENV` and `DEBUGBAR_ENABLED`.
+
+3. Read the record: `laravel debugbar:get <id>`. When the `laravel` command is not installed, use `go run . debugbar:get <id>`.
+
+The commands read the storage from another process. They work when `DEBUGBAR_STORAGE` is `file` (the default) or `database`, not `memory`.
+
+## Find problems
+
+1. List the routes of the app, and load the main pages. Send only `GET` requests, and skip routes that change data, send messages, cost money or sign the user out.
+2. Note the `X-Debugbar-Id` of each page. Do not use `latest` here: another request, such as the favicon, can be newer.
+3. List the failures: `laravel debugbar:find --issues --json`. `--issues` keeps the records with an exception or a failed status. It does not look at queries, so run `debugbar:queries` for each page you opened.
+4. Read the queries of each page: `laravel debugbar:queries <id> --explain`. It marks slow and duplicate queries, and lists repeated query shapes, which are often N+1 queries.
+5. For an error, read the whole record: `laravel debugbar:get <id> --json`. It has the exceptions, the log lines and the timeline.
+
+Report one line for each problem: the page, what is wrong, the file and line, and the time or the count. Put errors first, then the queries that cost the most time. Say which pages you could not load, for example because they need a signed-in user. Ask before you change any code.
+
+After a fix, load the page again and compare the new record with the old one.
+
+## Act on the developer's notes
+
+The developer can pin a note to an element of the page. Run `laravel debugbar:annotations:watch` in the background. It prints each note, with the element, the file that drew it and the record of the page. Make the change, then run `laravel debugbar:annotations:resolve <id>`. Ask when a note is not clear.
+
+## Remember this
+
+Offer to save the skill file, so that later sessions know these commands:
+
+```shell
+mkdir -p .claude/skills/laravel-go-debugbar
+laravel debugbar:skills > .claude/skills/laravel-go-debugbar/SKILL.md
+```
+
+## Good to know
+
+- Run `debugbar:clear` only when the developer asks.
+- The input and output of AI calls are not stored by default. `ai.Agent("orders").Use(debugbar.AI())` turns it on for one agent.
+
+## Limits
+
+- Query values show as placeholders, such as `$1`. Laravel for Go does not log them.
+- Queued jobs have no queries or log lines.
+
+## Docs
+
+- [README](https://raw.githubusercontent.com/eznix86/laravel-go-debugbar/main/README.md): what the bar shows, and the helpers for your code
+- [Settings](https://raw.githubusercontent.com/eznix86/laravel-go-debugbar/main/docs/settings.md): every environment variable, the storages, and how to protect the endpoints
+- [Annotations](https://raw.githubusercontent.com/eznix86/laravel-go-debugbar/main/docs/annotations.md): how notes work
+- [Features](https://raw.githubusercontent.com/eznix86/laravel-go-debugbar/main/FEATURES.md): every feature and its state
