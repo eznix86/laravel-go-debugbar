@@ -216,23 +216,11 @@ func withoutPasswordFuncs(cfg *config.Config) configView {
 }
 
 func maskSecrets(value any) any {
-	switch value := value.(type) {
-	case map[string]any:
-		for key, inner := range value {
-			lower := strings.ToLower(key)
-			if slices.ContainsFunc(secretNames, func(secret string) bool { return strings.Contains(lower, secret) }) {
-				value[key] = mask
-				continue
-			}
-			value[key] = maskSecrets(inner)
-		}
-	case []any:
-		for i, inner := range value {
-			value[i] = maskSecrets(inner)
-		}
-	}
+	return maskWhere(value, func(key string) bool {
+		lower := strings.ToLower(key)
 
-	return value
+		return slices.ContainsFunc(secretNames, func(secret string) bool { return strings.Contains(lower, secret) })
+	})
 }
 
 func unprocessable(message string) *web.Response {

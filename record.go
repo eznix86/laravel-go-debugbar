@@ -58,6 +58,14 @@ type Query struct {
 	Slow           bool     `json:"slow"`
 }
 
+func (q Query) where() string {
+	if q.Origin != nil {
+		return *q.Origin
+	}
+
+	return q.Location
+}
+
 // MessageEntry is one log line or a value passed to [Dump] or [Message].
 type MessageEntry struct {
 	Level    string  `json:"level"`

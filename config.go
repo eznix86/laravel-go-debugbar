@@ -124,10 +124,8 @@ func list(env *config.Env, name string) []string {
 	return values
 }
 
-func (c Config) collects(collector string) bool {
-	return !slices.ContainsFunc(c.DisabledCollectors, func(disabled string) bool {
-		return strings.EqualFold(disabled, collector)
-	})
+func (c Config) excludesView(name string) bool {
+	return slices.ContainsFunc(c.ViewExclude, func(prefix string) bool { return strings.HasPrefix(name, prefix) })
 }
 
 func (c Config) masks(name string) bool {

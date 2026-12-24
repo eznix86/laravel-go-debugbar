@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -130,7 +131,7 @@ func (d *Debugbar) addActivity(rec *recorder, kind ActivityKind, message string,
 		}
 		activity.Fields = append(activity.Fields, field)
 	}
-	rec.collect(func(c *collected) { c.activity = append(c.activity, activity) })
+	rec.addActivity(activity)
 }
 
 func (d *Debugbar) addException(rec *recorder, message string, fields Pairs, at time.Time) {
@@ -148,7 +149,7 @@ func (d *Debugbar) addException(rec *recorder, message string, fields Pairs, at 
 			activity.Fields = append(activity.Fields, field)
 		}
 	}
-	rec.collect(func(c *collected) { c.activity = append(c.activity, activity) })
+	rec.addActivity(activity)
 }
 
 func stackFrames(stack string) []string {
@@ -173,67 +174,88 @@ func (d *Debugbar) captureQuery(rec *recorder, record slog.Record, fields Pairs)
 	}
 	var durationMS float64
 	fmt.Sscan(fields.Value("duration_ms"), &durationMS)
-	sql := fields.Value("sql")
-	dialect := fields.Value("dialect")
-	cfg := d.cfg
-
 	pcs := make([]uintptr, 64)
 	pcs = pcs[:runtime.Callers(3, pcs)]
 
 	rec.collect(func(c *collected) {
-		recorded := len(c.queries)
-		if recorded >= cfg.QueryHardLimit {
-			c.queriesExcluded++
-			if !c.hardLimited {
-				c.hardLimited = true
-				c.messages = append(c.messages, limitMessage(rec.since(finished),
-					fmt.Sprintf("The query hard limit of %d was reached. Later queries are not recorded.", cfg.QueryHardLimit)))
-			}
+		if d.excludeOverHardLimit(c, rec, finished) {
 			return
 		}
-		detailed := recorded < cfg.QuerySoftLimit
-
-		app, first := d.frames.of(pcs)
-		location := first
-		if len(app) > 0 {
-			location = app[0]
+		app, location := d.queryLocation(pcs)
+		if d.excludedPath(location) {
+			c.queriesExcluded++
+			return
 		}
-		var backtrace []string
-		if cfg.Backtrace && detailed {
-			backtrace = app[:min(len(app), cfg.BacktraceFrames)]
-		}
-		for _, path := range cfg.QueryExcludePaths {
-			if strings.HasPrefix(location, path) {
-				c.queriesExcluded++
-				return
-			}
-		}
-
-		if recorded == cfg.QuerySoftLimit {
-			c.messages = append(c.messages, limitMessage(rec.since(finished),
-				fmt.Sprintf("The query soft limit of %d was reached. Later queries have no backtrace.", cfg.QuerySoftLimit)))
-		}
-
-		selecting := isSelect(sql)
-		placeholders := countPlaceholders(sql)
-		query := Query{
-			SQL:            sql,
-			Bindings:       []string{},
-			BindingsHidden: placeholders > 0,
-			Backtrace:      orEmpty(backtrace),
-			Explainable:    cfg.Explain && selecting && explainable(dialect),
-			Runnable:       cfg.ShowQueryResult && selecting && placeholders == 0,
-			Connection:     "default",
-			Dialect:        dialect,
-			Location:       location,
-			StartMS:        max(rec.since(finished)-durationMS, 0),
-			DurationMS:     durationMS,
-		}
-		if len(backtrace) > 0 {
-			query.Origin = &backtrace[0]
-		}
-		c.queries = append(c.queries, query)
+		d.noteSoftLimit(c, rec, finished)
+		c.queries = append(c.queries, d.buildQuery(fields, app, location, rec.since(finished), durationMS, len(c.queries)))
 	})
+}
+
+func (d *Debugbar) excludeOverHardLimit(c *collected, rec *recorder, finished time.Time) bool {
+	if len(c.queries) < d.cfg.QueryHardLimit {
+		return false
+	}
+	c.queriesExcluded++
+	if !c.hardLimited {
+		c.hardLimited = true
+		c.messages = append(c.messages, limitMessage(rec.since(finished),
+			fmt.Sprintf("The query hard limit of %d was reached. Later queries are not recorded.", d.cfg.QueryHardLimit)))
+	}
+
+	return true
+}
+
+func (d *Debugbar) queryLocation(pcs []uintptr) ([]string, string) {
+	app, first := d.frames.of(pcs)
+	if len(app) > 0 {
+		return app, app[0]
+	}
+
+	return app, first
+}
+
+func (d *Debugbar) excludedPath(location string) bool {
+	return slices.ContainsFunc(d.cfg.QueryExcludePaths, func(path string) bool {
+		return strings.HasPrefix(location, path)
+	})
+}
+
+func (d *Debugbar) noteSoftLimit(c *collected, rec *recorder, finished time.Time) {
+	if len(c.queries) != d.cfg.QuerySoftLimit {
+		return
+	}
+	c.messages = append(c.messages, limitMessage(rec.since(finished),
+		fmt.Sprintf("The query soft limit of %d was reached. Later queries have no backtrace.", d.cfg.QuerySoftLimit)))
+}
+
+func (d *Debugbar) buildQuery(fields Pairs, app []string, location string, finishedMS, durationMS float64, recorded int) Query {
+	cfg := d.cfg
+	sql := fields.Value("sql")
+	dialect := fields.Value("dialect")
+	var backtrace []string
+	if cfg.Backtrace && recorded < cfg.QuerySoftLimit {
+		backtrace = app[:min(len(app), cfg.BacktraceFrames)]
+	}
+	selecting := isSelect(sql)
+	placeholders := countPlaceholders(sql)
+	query := Query{
+		SQL:            sql,
+		Bindings:       []string{},
+		BindingsHidden: placeholders > 0,
+		Backtrace:      orEmpty(backtrace),
+		Explainable:    cfg.Explain && selecting && explainable(dialect),
+		Runnable:       cfg.ShowQueryResult && selecting && placeholders == 0,
+		Connection:     "default",
+		Dialect:        dialect,
+		Location:       location,
+		StartMS:        max(finishedMS-durationMS, 0),
+		DurationMS:     durationMS,
+	}
+	if len(backtrace) > 0 {
+		query.Origin = &backtrace[0]
+	}
+
+	return query
 }
 
 func limitMessage(at float64, text string) MessageEntry {

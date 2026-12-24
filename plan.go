@@ -64,43 +64,53 @@ func plan(ctx context.Context, q Query) ([]string, error) {
 	case "postgres":
 		return postgresPlan(ctx, pool, q.SQL, placeholders)
 	case "sqlite":
-		rows, err := run(ctx, pool, "EXPLAIN QUERY PLAN "+q.SQL, make([]any, placeholders)...)
-		if err != nil {
-			return nil, err
-		}
-		lines := make([]string, 0, len(rows))
-		for _, row := range rows {
-			lines = append(lines, fmt.Sprint(row[len(row)-1]))
-		}
-		return lines, nil
+		return sqlitePlan(ctx, pool, q.SQL, placeholders)
 	case "mysql", "mariadb":
-		explain := "EXPLAIN "
-		if q.Dialect == "mysql" {
-			explain = "EXPLAIN FORMAT=TREE "
-		}
-		samples := make([]any, placeholders)
-		for i := range samples {
-			samples[i] = "1"
-		}
-		rows, err := run(ctx, pool, explain+q.SQL, samples...)
-		if err != nil {
-			return nil, err
-		}
-		var lines []string
-		if placeholders > 0 {
-			lines = append(lines, "-- The values were not recorded, so this plan uses 1 for each hidden value.")
-		}
-		for _, row := range rows {
-			if q.Dialect == "mysql" {
-				lines = append(lines, strings.Split(fmt.Sprint(row[0]), "\n")...)
-				continue
-			}
-			lines = append(lines, fmt.Sprint(row...))
-		}
-		return lines, nil
+		return mysqlPlan(ctx, pool, q.Dialect, q.SQL, placeholders)
 	}
 
 	return nil, fmt.Errorf("EXPLAIN is not supported on %s", q.Dialect)
+}
+
+func sqlitePlan(ctx context.Context, pool *sql.DB, query string, parameters int) ([]string, error) {
+	rows, err := run(ctx, pool, "EXPLAIN QUERY PLAN "+query, make([]any, parameters)...)
+	if err != nil {
+		return nil, err
+	}
+	lines := make([]string, 0, len(rows))
+	for _, row := range rows {
+		lines = append(lines, fmt.Sprint(row[len(row)-1]))
+	}
+
+	return lines, nil
+}
+
+func mysqlPlan(ctx context.Context, pool *sql.DB, dialect, query string, parameters int) ([]string, error) {
+	explain := "EXPLAIN "
+	if dialect == "mysql" {
+		explain = "EXPLAIN FORMAT=TREE "
+	}
+	samples := make([]any, parameters)
+	for i := range samples {
+		samples[i] = "1"
+	}
+	rows, err := run(ctx, pool, explain+query, samples...)
+	if err != nil {
+		return nil, err
+	}
+	var lines []string
+	if parameters > 0 {
+		lines = append(lines, "-- The values were not recorded, so this plan uses 1 for each hidden value.")
+	}
+	for _, row := range rows {
+		if dialect == "mysql" {
+			lines = append(lines, strings.Split(fmt.Sprint(row[0]), "\n")...)
+			continue
+		}
+		lines = append(lines, fmt.Sprint(row...))
+	}
+
+	return lines, nil
 }
 
 func postgresPlan(ctx context.Context, pool *sql.DB, query string, parameters int) ([]string, error) {

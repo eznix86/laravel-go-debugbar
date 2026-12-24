@@ -181,20 +181,11 @@ func (q *QueriesCommand) Run(ctx context.Context, c *console.Console) error {
 
 	plans := map[int][]string{}
 	if q.explain {
-		for i, query := range rec.Queries {
-			if !query.Explainable {
-				continue
-			}
-			lines, err := plan(ctx, query)
-			if err != nil {
-				lines = []string{"EXPLAIN failed: " + err.Error()}
-			}
-			plans[i] = lines
-		}
+		plans = explainQueries(ctx, rec.Queries)
 	}
-	duplicates, total := 0, 0.0
+	total := queryTime(rec.Queries)
+	duplicates := 0
 	for _, query := range rec.Queries {
-		total += query.DurationMS
 		if query.Duplicate {
 			duplicates++
 		}
@@ -212,8 +203,32 @@ func (q *QueriesCommand) Run(ctx context.Context, c *console.Console) error {
 	if len(rec.Queries) == 0 {
 		return nil
 	}
-	rows := make([][]string, 0, len(rec.Queries))
-	for i, query := range rec.Queries {
+	printQueryTable(c, rec.Queries)
+	printPlans(c, rec.Queries, plans)
+	printRepeated(c, shapes)
+
+	return nil
+}
+
+func explainQueries(ctx context.Context, queries []Query) map[int][]string {
+	plans := map[int][]string{}
+	for i, query := range queries {
+		if !query.Explainable {
+			continue
+		}
+		lines, err := plan(ctx, query)
+		if err != nil {
+			lines = []string{"EXPLAIN failed: " + err.Error()}
+		}
+		plans[i] = lines
+	}
+
+	return plans
+}
+
+func printQueryTable(c *console.Console, queries []Query) {
+	rows := make([][]string, 0, len(queries))
+	for i, query := range queries {
 		var flags []string
 		if query.Duplicate {
 			flags = append(flags, "duplicate")
@@ -221,32 +236,34 @@ func (q *QueriesCommand) Run(ctx context.Context, c *console.Console) error {
 		if query.Slow {
 			flags = append(flags, "slow")
 		}
-		where := query.Location
-		if query.Origin != nil {
-			where = *query.Origin
-		}
-		rows = append(rows, []string{strconv.Itoa(i), fmt.Sprintf("%.2f ms", query.DurationMS), query.SQL, where, strings.Join(flags, ", ")})
+		rows = append(rows, []string{strconv.Itoa(i), fmt.Sprintf("%.2f ms", query.DurationMS), query.SQL, query.where(), strings.Join(flags, ", ")})
 	}
 	c.Table([]string{"#", "Time", "SQL", "Where", "Flags"}, rows)
+}
 
-	for i := range rec.Queries {
-		if lines, ok := plans[i]; ok {
-			c.Line(fmt.Sprintf("Plan for query #%d:", i))
-			for _, line := range lines {
-				c.Line("  " + line)
-			}
+func printPlans(c *console.Console, queries []Query, plans map[int][]string) {
+	for i := range queries {
+		lines, ok := plans[i]
+		if !ok {
+			continue
+		}
+		c.Line(fmt.Sprintf("Plan for query #%d:", i))
+		for _, line := range lines {
+			c.Line("  " + line)
 		}
 	}
-	if len(shapes) > 0 {
-		c.Warn("Repeated query shapes, which may be N+1 queries:")
-		shapeRows := make([][]string, 0, len(shapes))
-		for _, shape := range shapes {
-			shapeRows = append(shapeRows, []string{strconv.Itoa(shape.Count), fmt.Sprintf("%.2f ms", shape.TotalMS), shape.SQL})
-		}
-		c.Table([]string{"Count", "Total", "SQL"}, shapeRows)
-	}
+}
 
-	return nil
+func printRepeated(c *console.Console, shapes []Repeated) {
+	if len(shapes) == 0 {
+		return
+	}
+	c.Warn("Repeated query shapes, which may be N+1 queries:")
+	rows := make([][]string, 0, len(shapes))
+	for _, shape := range shapes {
+		rows = append(rows, []string{strconv.Itoa(shape.Count), fmt.Sprintf("%.2f ms", shape.TotalMS), shape.SQL})
+	}
+	c.Table([]string{"Count", "Total", "SQL"}, rows)
 }
 
 // ClearCommand deletes every stored record.
@@ -330,12 +347,12 @@ func (r *ResolveAnnotationCommand) Run(ctx context.Context, c *console.Console) 
 	if err != nil {
 		return err
 	}
-	target := c.Args[0]
+	matching, err := matchingAnnotations(annotations, c.Args[0])
+	if err != nil {
+		return err
+	}
 	resolved := 0
-	for _, annotation := range annotations {
-		if target != "all" && strconv.FormatUint(annotation.ID, 10) != target {
-			continue
-		}
+	for _, annotation := range matching {
 		if annotation.Status == AnnotationResolved {
 			continue
 		}
@@ -345,9 +362,6 @@ func (r *ResolveAnnotationCommand) Run(ctx context.Context, c *console.Console) 
 		}
 		resolved++
 	}
-	if target != "all" && !slices.ContainsFunc(annotations, func(a Annotation) bool { return strconv.FormatUint(a.ID, 10) == target }) {
-		return &console.ExitError{Code: 1, Err: fmt.Errorf("the debugbar has no annotation %q", target)}
-	}
 	noun := "annotations"
 	if resolved == 1 {
 		noun = "annotation"
@@ -355,6 +369,18 @@ func (r *ResolveAnnotationCommand) Run(ctx context.Context, c *console.Console) 
 	c.Info(fmt.Sprintf("%d %s resolved.", resolved, noun))
 
 	return nil
+}
+
+func matchingAnnotations(annotations []Annotation, target string) ([]Annotation, error) {
+	if target == "all" {
+		return annotations, nil
+	}
+	matching := slices.DeleteFunc(slices.Clone(annotations), func(a Annotation) bool { return strconv.FormatUint(a.ID, 10) != target })
+	if len(matching) == 0 {
+		return nil, &console.ExitError{Code: 1, Err: fmt.Errorf("the debugbar has no annotation %q", target)}
+	}
+
+	return matching, nil
 }
 
 // WatchAnnotationsCommand prints each pending annotation once, as soon as it is saved.
@@ -384,30 +410,10 @@ func (w *WatchAnnotationsCommand) Run(ctx context.Context, c *console.Console) e
 	if err != nil {
 		return err
 	}
-	printed := map[uint64]bool{}
-	count := 0
-	show := func() error {
-		annotations, err := store.Annotations(ctx)
-		if err != nil {
-			return err
-		}
-		for _, annotation := range unseenPending(printed, annotations) {
-			count++
-			if !w.json {
-				c.Line(annotation.markdown(count))
-				continue
-			}
-			encoded, err := json.Marshal(annotation)
-			if err != nil {
-				return err
-			}
-			c.Line(string(encoded))
-		}
-		return nil
-	}
+	printer := &annotationPrinter{console: c, json: w.json, printed: map[uint64]bool{}}
 
 	c.Info("Watching for annotations. Press Ctrl+C to stop.")
-	if err := show(); err != nil {
+	if err := printer.printNew(ctx, store); err != nil {
 		return err
 	}
 	ticker := time.NewTicker(w.interval)
@@ -419,11 +425,39 @@ func (w *WatchAnnotationsCommand) Run(ctx context.Context, c *console.Console) e
 		case <-c.Signals:
 			return nil
 		case <-ticker.C:
-			if err := show(); err != nil {
+			if err := printer.printNew(ctx, store); err != nil {
 				return err
 			}
 		}
 	}
+}
+
+type annotationPrinter struct {
+	console *console.Console
+	json    bool
+	printed map[uint64]bool
+	count   int
+}
+
+func (p *annotationPrinter) printNew(ctx context.Context, store AnnotationStorage) error {
+	annotations, err := store.Annotations(ctx)
+	if err != nil {
+		return err
+	}
+	for _, annotation := range unseenPending(p.printed, annotations) {
+		p.count++
+		if !p.json {
+			p.console.Line(annotation.markdown(p.count))
+			continue
+		}
+		encoded, err := json.Marshal(annotation)
+		if err != nil {
+			return err
+		}
+		p.console.Line(string(encoded))
+	}
+
+	return nil
 }
 
 // SkillsCommand prints a skill file that teaches an AI agent the debugbar's commands.
