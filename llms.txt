@@ -16,13 +16,13 @@ import debugbar "github.com/eznix86/laravel-go-debugbar"
 Packages: []laravel.Package{debugbar.New()},
 ```
 
-4. Run `go build ./...`.
+4. Run `laravel debugbar:find`. It builds the app. The bar is installed when it prints `The debugbar has no stored records.` or a list.
 
 The bar is on when `APP_DEBUG=true` and `APP_ENV` is not `production` or `testing`. Do not change `.env` without asking.
 
 ## Check that it works
 
-1. Start the app the way the project does it. If it already runs, use it as it is, after it has rebuilt.
+1. Start the app with `laravel dev`. If it already runs, use it as it is: it rebuilds after a change.
 2. Load a page and read the response headers:
 
 ```shell
@@ -31,13 +31,13 @@ curl -s -o /dev/null -D - http://localhost:8000/
 
 Use the port of the app. `X-Debugbar-Id` is the ID of the record. If the header is missing, the bar is off: check `APP_DEBUG`, `APP_ENV` and `DEBUGBAR_ENABLED`.
 
-3. Read the record: `laravel debugbar:get <id>`. When the `laravel` command is not installed, use `go run . debugbar:get <id>`.
+3. Read the record: `laravel debugbar:get <id>`.
 
 The commands read the storage from another process. They work when `DEBUGBAR_STORAGE` is `file` (the default) or `database`, not `memory`.
 
 ## Find problems
 
-1. List the routes of the app, and load the main pages. Send only `GET` requests, and skip routes that change data, send messages, cost money or sign the user out.
+1. List the routes of the app with `laravel route:list --json`, and load the main pages. Send only `GET` requests, and skip routes that change data, send messages, cost money or sign the user out.
 2. Note the `X-Debugbar-Id` of each page. Do not use `latest` here: another request, such as the favicon, can be newer.
 3. List the failures: `laravel debugbar:find --issues --json`. `--issues` keeps the records with an exception or a failed status. It does not look at queries, so run `debugbar:queries` for each page you opened.
 4. Read the queries of each page: `laravel debugbar:queries <id> --explain`. It marks slow and duplicate queries, and lists repeated query shapes, which are often N+1 queries.
