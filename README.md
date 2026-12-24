@@ -15,7 +15,7 @@ Looking for a debug bar for Laravel for Rust? See [laravel-rust-debugbar](https:
 Add the module. It needs Laravel for Go v0.5.0 or later:
 
 ```shell
-go get github.com/eznix86/laravel-go-debugbar@v0.5.5
+go get github.com/eznix86/laravel-go-debugbar@v0.5.6
 ```
 
 List the package in `bootstrap/app.go`:
@@ -131,6 +131,16 @@ Give the notes to an agent in one of these ways:
 ## Timeline
 
 The Timeline tab keeps its names in a column on the left and its bars on the right at every size. Drag the column edge to resize it, and double click the edge to reset it. A request shows Middleware before, the Handler and Middleware after. The Handler row lists the route middleware that runs inside it. Middleware the app adds to the `web` or `api` group after the package runs inside the Handler row. Add it with `m.Web.Append` or `m.API.Append`.
+
+## AI calls
+
+The bar shows each agent run, model call and tool call, with its tokens and time. It does not store what was sent unless you ask. Add one line to an agent to store it:
+
+```go
+ai.Agent("orders").Use(debugbar.AI())
+```
+
+A model call then shows its instructions, the new messages, and its reasoning, answer and tool calls. A tool call shows its arguments and its result. Attachments show only their type. Keys such as `password` and `token` are masked at any depth, API keys are masked in text, and a text over 10,000 characters is cut. Agents without the line store nothing.
 
 ## Console
 
