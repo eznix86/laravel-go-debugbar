@@ -15,7 +15,7 @@ Looking for a debug bar for Laravel for Rust? See [laravel-rust-debugbar](https:
 Add the module. It needs Laravel for Go v0.5.0 or later:
 
 ```shell
-go get github.com/eznix86/laravel-go-debugbar@v0.5.3
+go get github.com/eznix86/laravel-go-debugbar@v0.5.4
 ```
 
 List the package in `bootstrap/app.go`:
