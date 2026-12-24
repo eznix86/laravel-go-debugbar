@@ -5,7 +5,7 @@ description: Read what each request, command and job of a Laravel for Go app did
 
 # Debugbar for Laravel for Go
 
-Run each command from the app's root with `laravel <command>`, or `go run . <command>`. Add `--json` to get JSON, except on `debugbar:clear`, `debugbar:skills` and `debugbar:annotations:resolve`.
+Run each command from the app's root with `laravel <command>`. Add `--json` to get JSON, except on `debugbar:clear`, `debugbar:skills` and `debugbar:annotations:resolve`.
 
 The commands read the debugbar's storage. They see the server's records only when `DEBUGBAR_STORAGE` is `file` (the default) or `database`, not `memory`.
 

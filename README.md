@@ -39,7 +39,7 @@ You need Laravel for Go v0.5.0 or later.
    }
    ```
 
-3. Start your app with `APP_DEBUG=true`, and open a page. The bar is at the bottom.
+3. Run `laravel dev`, and open a page. The bar is at the bottom.
 
 > [!WARNING]
 > Never turn the bar on in production. It shows queries, session data and configuration. By default, it is on only when `APP_DEBUG=true` and `APP_ENV` is not `production` or `testing`, and only local and private addresses can read its history.
