@@ -29,14 +29,22 @@ func TestAWatchedAnnotationIsPrintedOnceUntilItIsReopened(t *testing.T) {
 	printed := map[uint64]bool{}
 	pending := []Annotation{{ID: 1, Status: AnnotationPending}, {ID: 2, Status: AnnotationResolved}}
 
-	if got := unseenPending(printed, pending); len(got) != 1 || got[0].ID != 1 {
-		t.Fatalf("first read: got %+v, want only the pending annotation 1", got)
+	first := unseenPending(printed, pending)
+
+	if len(first) != 1 || first[0].ID != 1 {
+		t.Fatalf("first read: got %+v, want only the pending annotation 1", first)
 	}
-	if got := unseenPending(printed, pending); len(got) != 0 {
-		t.Fatalf("second read: got %+v, want nothing new", got)
+
+	second := unseenPending(printed, pending)
+
+	if len(second) != 0 {
+		t.Fatalf("second read: got %+v, want nothing new", second)
 	}
+
 	unseenPending(printed, []Annotation{{ID: 1, Status: AnnotationResolved}})
-	if got := unseenPending(printed, []Annotation{{ID: 1, Status: AnnotationPending}}); len(got) != 1 {
-		t.Fatalf("after a reopen: got %+v, want annotation 1 again", got)
+	reopened := unseenPending(printed, []Annotation{{ID: 1, Status: AnnotationPending}})
+
+	if len(reopened) != 1 || reopened[0].ID != 1 {
+		t.Fatalf("after a reopen: got %+v, want annotation 1 again", reopened)
 	}
 }

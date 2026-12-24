@@ -16,6 +16,7 @@ import (
 	"go.laravel.com/db/sqlite"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/routing"
+	"go.laravel.com/webtest"
 
 	debugbar "github.com/eznix86/laravel-go-debugbar"
 )
@@ -47,17 +48,72 @@ func createAnnotation(t testing.TB, client *laraveltest.Client, overrides map[st
 	return local(client).PostJSON("/_debugbar/annotations", annotationBody(overrides)).AssertCreated().JSON[debugbar.Annotation]()
 }
 
-func TestAnAnnotationCopiesTheFilesOfItsRecord(t *testing.T) {
-	root := t.TempDir()
-	for _, file := range []string{"resources/views/dashboard.html", "resources/views/orders/index.html", "resources/js/pages/Users/Index.tsx"} {
-		path := filepath.Join(root, filepath.FromSlash(file))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, nil, 0o644); err != nil {
+func annotationPath(id uint64) string {
+	return "/_debugbar/annotations/" + strconv.FormatUint(id, 10)
+}
+
+func resolveAnnotation(t testing.TB, client *laraveltest.Client, id uint64) {
+	t.Helper()
+	local(client).PatchJSON(annotationPath(id), map[string]any{"status": "resolved"}).AssertOK()
+}
+
+func pendingAndResolved(t testing.TB, client *laraveltest.Client) debugbar.Annotation {
+	t.Helper()
+	pending := createAnnotation(t, client, map[string]any{"note": "Still to do"})
+	done := createAnnotation(t, client, map[string]any{"note": "Finished"})
+	resolveAnnotation(t, client, done.ID)
+
+	return pending
+}
+
+func annotationInTheDatabase(t testing.TB) (*laraveltest.Client, debugbar.Annotation) {
+	t.Helper()
+	client := newApp(t, withDatabaseStorage(nil)...)
+
+	return client, createAnnotation(t, client, map[string]any{"note": "In the database"})
+}
+
+func fileStorageWith(t testing.TB, annotations ...debugbar.Annotation) *debugbar.FileStorage {
+	t.Helper()
+	storage := &debugbar.FileStorage{Directory: filepath.Join(t.TempDir(), "debugbar")}
+	for _, annotation := range annotations {
+		if err := storage.SaveAnnotation(context.Background(), &annotation); err != nil {
 			t.Fatal(err)
 		}
 	}
+
+	return storage
+}
+
+const damagedAnnotations = `[{"id": 1, "note": "half written`
+
+func damagedStorage(t testing.TB) *debugbar.FileStorage {
+	t.Helper()
+	storage := &debugbar.FileStorage{Directory: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(storage.Directory, "annotations.json"), []byte(damagedAnnotations), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	return storage
+}
+
+func appWithoutAnnotations(t testing.TB) *laraveltest.Client {
+	t.Helper()
+
+	return laraveltest.New(t, laravel.Options{
+		Packages: []laravel.Package{debugbar.New(func(cfg *debugbar.Config) {
+			cfg.Storage = withoutAnnotations{&debugbar.MemoryStorage{}}
+		})},
+		Drivers: []db.Driver{sqlite.Driver},
+		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+			hostRoutes(route, slog.Default)
+		}},
+	}, laraveltest.Env(map[string]string{"DATABASE_URL": "sqlite::memory:", "DEBUGBAR_ENABLED": "true"}))
+}
+
+func TestAnAnnotationCopiesTheFilesOfItsRecord(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, "resources/views/dashboard.html", "resources/views/orders/index.html", "resources/js/pages/Users/Index.tsx")
 	t.Chdir(root)
 	client := newApp(t, enabled)
 
@@ -109,30 +165,28 @@ func TestTheBrowserCannotChooseTheStatusOrTheID(t *testing.T) {
 
 func TestTheComponentFileIsRelativeToTheAppRoot(t *testing.T) {
 	root := t.TempDir()
+	writeFiles(t, root, "resources/js/components/Card.vue")
 	t.Chdir(root)
-	if err := os.MkdirAll(filepath.Join(root, "resources/js/components"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "resources/js/components/Card.vue"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
 	cwd, _ := os.Getwd()
 	client := newApp(t, enabled)
 
-	cases := map[string]string{
-		filepath.Join(cwd, "resources/js/components/Card.vue"): "resources/js/components/Card.vue",
-		"/resources/js/components/Card.vue?t=17":               "resources/js/components/Card.vue",
-		"/resources/js/components/Missing.vue":                 "/resources/js/components/Missing.vue",
-		"/somewhere/else/Card.vue":                             "/somewhere/else/Card.vue",
-		"resources/js/components/Card.vue":                     "resources/js/components/Card.vue",
+	cases := map[string]struct{ file, want string }{
+		"an absolute path inside the app":     {filepath.Join(cwd, "resources/js/components/Card.vue"), "resources/js/components/Card.vue"},
+		"a dev server path with a query":      {"/resources/js/components/Card.vue?t=17", "resources/js/components/Card.vue"},
+		"a dev server path of a missing file": {"/resources/js/components/Missing.vue", "/resources/js/components/Missing.vue"},
+		"an absolute path outside the app":    {"/somewhere/else/Card.vue", "/somewhere/else/Card.vue"},
+		"a relative path":                     {"resources/js/components/Card.vue", "resources/js/components/Card.vue"},
 	}
-	for file, want := range cases {
-		got := createAnnotation(t, client, map[string]any{
-			"component": map[string]any{"framework": "vue", "name": "Card", "file": file},
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			component := map[string]any{"framework": "vue", "name": "Card", "file": c.file}
+
+			got := createAnnotation(t, client, map[string]any{"component": component})
+
+			if got.Component == nil || got.Component.File != c.want {
+				t.Errorf("component file %q became %+v, want %q", c.file, got.Component, c.want)
+			}
 		})
-		if got.Component == nil || got.Component.File != want {
-			t.Errorf("component file %q became %+v, want %q", file, got.Component, want)
-		}
 	}
 }
 
@@ -149,33 +203,48 @@ func TestAnAnnotationNeedsANoteAndASelector(t *testing.T) {
 			client.PostJSON("/_debugbar/annotations", annotationBody(overrides)).AssertUnprocessable().AssertJSONPathWhere("message", func(m string) bool { return m != "" })
 		})
 	}
-	client.Get("/_debugbar/annotations").AssertOK().AssertJSONCount("", 0)
 }
 
-func TestABodyThatIsNotAnAnnotationIsRefused(t *testing.T) {
-	client := local(newApp(t, enabled))
+func TestARefusedAnnotationIsNotStored(t *testing.T) {
+	client := newApp(t, enabled)
+	local(client).PostJSON("/_debugbar/annotations", annotationBody(map[string]any{"note": "   "})).AssertUnprocessable()
+
+	local(client).Get("/_debugbar/annotations").AssertOK().AssertJSONCount("", 0)
+}
+
+func TestACreationBodyThatIsNotAnAnnotationIsRefused(t *testing.T) {
+	client := newApp(t, enabled)
+
+	local(client).PostJSON("/_debugbar/annotations", "Make this button blue").AssertUnprocessable()
+}
+
+func TestAPatchBodyThatIsNotAnAnnotationIsRefused(t *testing.T) {
+	client := newApp(t, enabled)
 	created := createAnnotation(t, client, nil)
 
-	client.PostJSON("/_debugbar/annotations", "Make this button blue").AssertUnprocessable()
-	client.PatchJSON("/_debugbar/annotations/"+strconv.FormatUint(created.ID, 10), []string{"resolved"}).AssertUnprocessable()
+	local(client).PatchJSON(annotationPath(created.ID), []string{"resolved"}).AssertUnprocessable()
+}
+
+func TestADamagedAnnotationsFileCannotBeRead(t *testing.T) {
+	storage := damagedStorage(t)
+
+	_, err := storage.Annotations(context.Background())
+
+	if err == nil {
+		t.Fatal("got no error reading a damaged file, want one")
+	}
 }
 
 func TestADamagedAnnotationsFileIsNeverOverwritten(t *testing.T) {
-	ctx := context.Background()
-	storage := &debugbar.FileStorage{Directory: t.TempDir()}
+	storage := damagedStorage(t)
 	file := filepath.Join(storage.Directory, "annotations.json")
-	damaged := []byte(`[{"id": 1, "note": "half written`)
-	if err := os.WriteFile(file, damaged, 0o644); err != nil {
-		t.Fatal(err)
-	}
 
-	if _, err := storage.Annotations(ctx); err == nil {
-		t.Fatal("got no error reading a damaged file, want one")
-	}
-	if err := storage.SaveAnnotation(ctx, &debugbar.Annotation{ID: 2, Note: "new"}); err == nil {
+	err := storage.SaveAnnotation(context.Background(), &debugbar.Annotation{ID: 2, Note: "new"})
+
+	if err == nil {
 		t.Fatal("got no error saving over a damaged file, want one")
 	}
-	if got, _ := os.ReadFile(file); string(got) != string(damaged) {
+	if got, _ := os.ReadFile(file); string(got) != damagedAnnotations {
 		t.Fatalf("got %q, want the damaged file left as it was", got)
 	}
 }
@@ -190,32 +259,69 @@ func TestAnnotationsAreListedOldestFirst(t *testing.T) {
 		AssertJSONPath("1.id", float64(second.ID))
 }
 
-func TestPatchingAnAnnotation(t *testing.T) {
+func TestPatchingTheNoteTrimsItAndKeepsTheAnnotationPending(t *testing.T) {
 	client := newApp(t, enabled)
 	created := createAnnotation(t, client, nil)
-	path := "/_debugbar/annotations/" + strconv.FormatUint(created.ID, 10)
 
-	local(client).PatchJSON(path, map[string]any{"note": " Make it green "}).AssertOK().
+	local(client).PatchJSON(annotationPath(created.ID), map[string]any{"note": " Make it green "}).AssertOK().
 		AssertJSONPath("note", "Make it green").
 		AssertJSONPath("status", "pending")
-	resolved := local(client).PatchJSON(path, map[string]any{"status": "resolved"}).AssertOK().JSON[debugbar.Annotation]()
+}
+
+func TestResolvingAnAnnotationStampsTheTimeAndKeepsTheNote(t *testing.T) {
+	client := newApp(t, enabled)
+	created := createAnnotation(t, client, map[string]any{"note": "Make it green"})
+
+	resolved := local(client).PatchJSON(annotationPath(created.ID), map[string]any{"status": "resolved"}).AssertOK().JSON[debugbar.Annotation]()
+
 	if resolved.ResolvedMS == nil || resolved.Note != "Make it green" {
-		t.Fatalf("got %+v, want it resolved with the new note", resolved)
+		t.Fatalf("got %+v, want it resolved with its note", resolved)
 	}
-	local(client).PatchJSON(path, map[string]any{"status": "pending"}).AssertOK().AssertJSONPath("resolved_ms", nil)
-	local(client).PatchJSON(path, map[string]any{"status": "done"}).AssertUnprocessable()
-	local(client).PatchJSON(path, map[string]any{"note": ""}).AssertUnprocessable()
+}
+
+func TestReopeningAnAnnotationClearsTheTimeItWasResolved(t *testing.T) {
+	client := newApp(t, enabled)
+	created := createAnnotation(t, client, nil)
+	resolveAnnotation(t, client, created.ID)
+
+	local(client).PatchJSON(annotationPath(created.ID), map[string]any{"status": "pending"}).AssertOK().AssertJSONPath("resolved_ms", nil)
+}
+
+func TestPatchingAnUnknownStatusIsRefused(t *testing.T) {
+	client := newApp(t, enabled)
+	created := createAnnotation(t, client, nil)
+
+	local(client).PatchJSON(annotationPath(created.ID), map[string]any{"status": "done"}).AssertUnprocessable()
+}
+
+func TestPatchingABlankNoteIsRefused(t *testing.T) {
+	client := newApp(t, enabled)
+	created := createAnnotation(t, client, nil)
+
+	local(client).PatchJSON(annotationPath(created.ID), map[string]any{"note": ""}).AssertUnprocessable()
+}
+
+func TestPatchingAnUnknownAnnotationIsNotFound(t *testing.T) {
+	client := newApp(t, enabled)
+
 	local(client).PatchJSON("/_debugbar/annotations/1", map[string]any{"note": "x"}).AssertNotFound()
 }
 
-func TestDeletingAnAnnotation(t *testing.T) {
+func TestDeletingAnAnnotationRemovesIt(t *testing.T) {
 	client := newApp(t, enabled)
 	created := createAnnotation(t, client, nil)
-	path := "/_debugbar/annotations/" + strconv.FormatUint(created.ID, 10)
 
-	local(client).Delete(path).AssertNoContent()
-	local(client).Delete(path).AssertNotFound()
+	local(client).Delete(annotationPath(created.ID)).AssertNoContent()
+
 	local(client).Get("/_debugbar/annotations").AssertOK().AssertJSONCount("", 0)
+}
+
+func TestDeletingAnAnnotationTwiceIsNotFound(t *testing.T) {
+	client := newApp(t, enabled)
+	created := createAnnotation(t, client, nil)
+	local(client).Delete(annotationPath(created.ID)).AssertNoContent()
+
+	local(client).Delete(annotationPath(created.ID)).AssertNotFound()
 }
 
 func TestAnnotationsStayAfterClearingTheHistory(t *testing.T) {
@@ -238,29 +344,39 @@ func TestAnnotationsStayAfterClearingTheHistory(t *testing.T) {
 func TestOnlyALocalClientCanUseAnnotations(t *testing.T) {
 	client := newApp(t, enabled)
 	created := createAnnotation(t, client, nil)
-	path := "/_debugbar/annotations/" + strconv.FormatUint(created.ID, 10)
 
-	client.Get("/_debugbar/annotations").AssertForbidden()
-	client.PostJSON("/_debugbar/annotations", annotationBody(nil)).AssertForbidden()
-	client.PatchJSON(path, map[string]any{"status": "resolved"}).AssertForbidden()
-	client.Delete(path).AssertForbidden()
-	client.WithIP("8.8.8.8").Get("/_debugbar/annotations").AssertForbidden()
+	requests := map[string]func() *webtest.Response{
+		"listing":  func() *webtest.Response { return client.Get("/_debugbar/annotations") },
+		"creating": func() *webtest.Response { return client.PostJSON("/_debugbar/annotations", annotationBody(nil)) },
+		"patching": func() *webtest.Response {
+			return client.PatchJSON(annotationPath(created.ID), map[string]any{"status": "resolved"})
+		},
+		"deleting":                 func() *webtest.Response { return client.Delete(annotationPath(created.ID)) },
+		"listing from a public IP": func() *webtest.Response { return client.WithIP("8.8.8.8").Get("/_debugbar/annotations") },
+	}
+	for name, request := range requests {
+		t.Run(name, func(t *testing.T) {
+			request().AssertForbidden()
+		})
+	}
 }
 
-func TestAStorageWithoutAnnotationsTurnsTheFeatureOff(t *testing.T) {
-	client := laraveltest.New(t, laravel.Options{
-		Packages: []laravel.Package{debugbar.New(func(cfg *debugbar.Config) {
-			cfg.Storage = withoutAnnotations{&debugbar.MemoryStorage{}}
-		})},
-		Drivers: []db.Driver{sqlite.Driver},
-		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
-			hostRoutes(route, slog.Default)
-		}},
-	}, laraveltest.Env(map[string]string{"DATABASE_URL": "sqlite::memory:", "DEBUGBAR_ENABLED": "true"}))
+func TestAStorageWithoutAnnotationsTellsTheBrowserTheFeatureIsOff(t *testing.T) {
+	client := appWithoutAnnotations(t)
 
 	client.Get("/page").AssertSee(`"annotations":false`)
-	local(client).Get("/_debugbar/annotations").AssertNotFound()
-	local(client).PostJSON("/_debugbar/annotations", annotationBody(nil)).AssertNotFound()
+}
+
+func TestAStorageWithoutAnnotationsHasNoAnnotationRoutes(t *testing.T) {
+	client := local(appWithoutAnnotations(t))
+
+	client.Get("/_debugbar/annotations").AssertNotFound()
+	client.PostJSON("/_debugbar/annotations", annotationBody(nil)).AssertNotFound()
+}
+
+func TestAStorageWithoutAnnotationsFailsTheAnnotationsCommand(t *testing.T) {
+	client := appWithoutAnnotations(t)
+
 	client.Command("debugbar:annotations").AssertFailed()
 }
 
@@ -272,7 +388,7 @@ func TestTheMarkdownListsOnlyThePendingAnnotations(t *testing.T) {
 	client := newApp(t, enabled)
 	kept := createAnnotation(t, client, map[string]any{"note": "Make it blue\nAnd bigger", "component": map[string]any{"framework": "vue", "name": "Card", "file": "Card.vue"}})
 	done := createAnnotation(t, client, map[string]any{"note": "Already done"})
-	local(client).PatchJSON("/_debugbar/annotations/"+strconv.FormatUint(done.ID, 10), map[string]any{"status": "resolved"}).AssertOK()
+	resolveAnnotation(t, client, done.ID)
 
 	body := local(client).Get("/_debugbar/annotations?format=markdown").AssertOK().AssertHeaderContains("Content-Type", "text/plain").Body
 
@@ -291,25 +407,19 @@ func TestTheMarkdownListsOnlyThePendingAnnotations(t *testing.T) {
 }
 
 func TestTheMarkdownOfOneAnnotationKeepsItsStatusOut(t *testing.T) {
-	client := local(newApp(t, enabled))
+	client := newApp(t, enabled)
 	resolved := createAnnotation(t, client, map[string]any{"note": "Already done"})
 	createAnnotation(t, client, map[string]any{"note": "Still to do"})
-	id := strconv.FormatUint(resolved.ID, 10)
-	client.PatchJSON("/_debugbar/annotations/"+id, map[string]string{"status": "resolved"}).AssertOK()
+	resolveAnnotation(t, client, resolved.ID)
 
-	client.Get("/_debugbar/annotations?format=markdown&id=" + id).AssertOK().
+	local(client).Get("/_debugbar/annotations?format=markdown&id=" + strconv.FormatUint(resolved.ID, 10)).AssertOK().
 		AssertSee("## 1. Already done").
 		AssertDontSee("Still to do")
 }
 
 func TestTheMarkdownNamesTheRecordAndItsFiles(t *testing.T) {
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "resources/js/pages/Users"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "resources/js/pages/Users/Index.tsx"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeFiles(t, root, "resources/js/pages/Users/Index.tsx")
 	t.Chdir(root)
 	client := newApp(t, enabled)
 	requestID, _ := strconv.ParseUint(client.Get("/users").Header.Get("X-Debugbar-Id"), 10, 64)
@@ -328,90 +438,151 @@ func TestTheMarkdownNamesTheRecordAndItsFiles(t *testing.T) {
 	}
 }
 
-func TestTheAnnotationsCommandPrintsThePendingOnes(t *testing.T) {
+func TestTheAnnotationsCommandSaysWhenNothingIsPending(t *testing.T) {
 	client := newApp(t, enabled)
 
 	client.Command("debugbar:annotations").AssertSuccessful().AssertErrorOutputContains("There are no pending annotations.")
-	client.Command("debugbar:annotations --json").AssertSuccessful().AssertOutputContains("[]")
+}
 
-	pending := createAnnotation(t, client, map[string]any{"note": "Still to do"})
-	done := createAnnotation(t, client, map[string]any{"note": "Finished"})
-	client.Command("debugbar:annotations:resolve " + strconv.FormatUint(done.ID, 10)).AssertSuccessful()
+func TestTheAnnotationsCommandPrintsAnEmptyListAsJSON(t *testing.T) {
+	client := newApp(t, enabled)
+
+	client.Command("debugbar:annotations --json").AssertSuccessful().AssertOutputContains("[]")
+}
+
+func TestTheAnnotationsCommandPrintsOnlyThePendingOnes(t *testing.T) {
+	client := newApp(t, enabled)
+	pending := pendingAndResolved(t, client)
 
 	client.Command("debugbar:annotations").AssertSuccessful().
 		AssertOutputContains("## 1. Still to do").
 		AssertOutputContains("debugbar:annotations:resolve " + strconv.FormatUint(pending.ID, 10)).
 		AssertOutputMissing("Finished")
+}
+
+func TestTheAnnotationsCommandPrintsTheResolvedOnesWithAll(t *testing.T) {
+	client := newApp(t, enabled)
+	pendingAndResolved(t, client)
+
 	client.Command("debugbar:annotations --all").AssertSuccessful().
 		AssertOutputContains("Still to do").
 		AssertOutputContains("Finished")
+}
+
+func TestTheAnnotationsCommandPrintsThePendingOnesAsJSON(t *testing.T) {
+	client := newApp(t, enabled)
+	pendingAndResolved(t, client)
+
 	client.Command("debugbar:annotations --json").AssertSuccessful().
 		AssertOutputContains(`"note": "Still to do"`).
 		AssertOutputMissing("Finished")
 }
 
-func TestResolvingAnnotationsFromTheCommandLine(t *testing.T) {
+func TestResolvingOneAnnotationFromTheCommandLineLeavesTheOthersPending(t *testing.T) {
 	client := newApp(t, enabled)
 	first := createAnnotation(t, client, nil)
 	createAnnotation(t, client, nil)
 
 	client.Command("debugbar:annotations:resolve " + strconv.FormatUint(first.ID, 10)).AssertSuccessful().AssertErrorOutputContains("1 annotation resolved.")
+
+	local(client).Get("/_debugbar/annotations").AssertOK().
+		AssertJSONPath("0.status", "resolved").
+		AssertJSONPath("1.status", "pending")
+}
+
+func TestResolvingAnUnknownAnnotationFromTheCommandLineFails(t *testing.T) {
+	client := newApp(t, enabled)
+
 	client.Command("debugbar:annotations:resolve 1").AssertExitCode(1)
+}
+
+func TestResolvingAllAnnotationsFromTheCommandLineSkipsTheResolvedOnes(t *testing.T) {
+	client := newApp(t, enabled)
+	first := createAnnotation(t, client, nil)
+	createAnnotation(t, client, nil)
+	resolveAnnotation(t, client, first.ID)
+
 	client.Command("debugbar:annotations:resolve all").AssertSuccessful().AssertErrorOutputContains("1 annotation resolved.")
 
-	client.Command("debugbar:annotations").AssertSuccessful().AssertErrorOutputContains("There are no pending annotations.")
 	local(client).Get("/_debugbar/annotations").AssertOK().
-		AssertJSONPathWhere("0.resolved_ms", func(ms float64) bool { return ms > 0 }).
+		AssertJSONPath("0.status", "resolved").
+		AssertJSONPath("1.status", "resolved").
 		AssertJSONPathWhere("1.resolved_ms", func(ms float64) bool { return ms > 0 })
 }
 
-func TestAnnotationsSurviveInTheDatabaseStorage(t *testing.T) {
-	client := newApp(t, withDatabaseStorage(nil)...)
-	created := createAnnotation(t, client, map[string]any{"note": "In the database"})
-	path := "/_debugbar/annotations/" + strconv.FormatUint(created.ID, 10)
+func TestTheDatabaseStorageKeepsAnUpdatedAnnotation(t *testing.T) {
+	client, created := annotationInTheDatabase(t)
 
-	local(client).PatchJSON(path, map[string]any{"status": "resolved"}).AssertOK()
+	resolveAnnotation(t, client, created.ID)
+
 	local(client).Get("/_debugbar/annotations").AssertOK().
 		AssertJSONCount("", 1).
 		AssertJSONPath("0.note", "In the database").
 		AssertJSONPath("0.status", "resolved")
+}
+
+func TestClearingTheHistoryKeepsTheAnnotationsOfTheDatabaseStorage(t *testing.T) {
+	client, _ := annotationInTheDatabase(t)
+
 	client.Command("debugbar:clear").AssertSuccessful()
+
 	local(client).Get("/_debugbar/annotations").AssertOK().AssertJSONCount("", 1)
-	local(client).Delete(path).AssertNoContent()
+}
+
+func TestDeletingAnAnnotationOfTheDatabaseStorageRemovesIt(t *testing.T) {
+	client, created := annotationInTheDatabase(t)
+
+	local(client).Delete(annotationPath(created.ID)).AssertNoContent()
+
 	local(client).Get("/_debugbar/annotations").AssertOK().AssertJSONCount("", 0)
 }
 
-func TestTheFileStorageKeepsAnnotationsInOneFile(t *testing.T) {
+func TestTheFileStorageEditsAnAnnotationInPlaceAndListsOldestFirst(t *testing.T) {
 	ctx := context.Background()
-	storage := &debugbar.FileStorage{Directory: filepath.Join(t.TempDir(), "debugbar")}
-
-	for _, annotation := range []debugbar.Annotation{{ID: 2, Note: "second"}, {ID: 1, Note: "first"}, {ID: 2, Note: "second, edited"}} {
-		if err := storage.SaveAnnotation(ctx, &annotation); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := storage.Prune(ctx, 1, 0); err != nil {
-		t.Fatal(err)
-	}
-	if err := storage.Clear(ctx); err != nil {
-		t.Fatal(err)
-	}
+	storage := fileStorageWith(t, debugbar.Annotation{ID: 2, Note: "second"}, debugbar.Annotation{ID: 1, Note: "first"}, debugbar.Annotation{ID: 2, Note: "second, edited"})
 
 	got, err := storage.Annotations(ctx)
+
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 2 || got[0].Note != "first" || got[1].Note != "second, edited" {
 		t.Fatalf("got %+v, want the two annotations oldest first, the second one edited", got)
 	}
-	if err := storage.DeleteAnnotation(ctx, 1); err != nil {
+}
+
+func TestPruningAndClearingTheFileStorageKeepTheAnnotations(t *testing.T) {
+	ctx := context.Background()
+	storage := fileStorageWith(t, debugbar.Annotation{ID: 1, Note: "first"}, debugbar.Annotation{ID: 2, Note: "second"})
+	if err := storage.Prune(ctx, 1, 0); err != nil {
 		t.Fatal(err)
 	}
-	got, _ = storage.Annotations(ctx)
-	if len(got) != 1 || got[0].ID != 2 {
-		t.Fatalf("got %+v, want only annotation 2", got)
+
+	err := storage.Clear(ctx)
+
+	got, _ := storage.Annotations(ctx)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("got %+v and error %v, want both annotations kept", got, err)
 	}
+}
+
+func TestDeletingAnAnnotationOfTheFileStorageKeepsTheOthers(t *testing.T) {
+	ctx := context.Background()
+	storage := fileStorageWith(t, debugbar.Annotation{ID: 1, Note: "first"}, debugbar.Annotation{ID: 2, Note: "second"})
+
+	err := storage.DeleteAnnotation(ctx, 1)
+
+	got, _ := storage.Annotations(ctx)
+	if err != nil || len(got) != 1 || got[0].ID != 2 {
+		t.Fatalf("got %+v and error %v, want only annotation 2", got, err)
+	}
+}
+
+func TestTheFileStorageLeavesNoTemporaryFilesBehind(t *testing.T) {
+	storage := fileStorageWith(t, debugbar.Annotation{ID: 1, Note: "first"}, debugbar.Annotation{ID: 1, Note: "edited"})
+
 	leftovers, _ := filepath.Glob(filepath.Join(storage.Directory, "annotations-*.tmp"))
+
 	if len(leftovers) != 0 {
 		t.Fatalf("got temporary files %v, want none", leftovers)
 	}
@@ -419,16 +590,25 @@ func TestTheFileStorageKeepsAnnotationsInOneFile(t *testing.T) {
 
 func TestWatchingPrintsThePendingAnnotationsUntilInterrupted(t *testing.T) {
 	client := newApp(t, enabled)
-	resolved := createAnnotation(t, client, map[string]any{"note": "Already done"})
-	createAnnotation(t, client, map[string]any{"note": "Still to do"})
-	local(client).PatchJSON("/_debugbar/annotations/"+strconv.FormatUint(resolved.ID, 10), map[string]string{"status": "resolved"}).AssertOK()
+	pendingAndResolved(t, client)
 
 	client.Command("debugbar:annotations:watch", laraveltest.Signal(os.Interrupt)).AssertSuccessful().
 		AssertOutputContains("## 1. Still to do").
-		AssertOutputMissing("Already done")
+		AssertOutputMissing("Finished")
+}
+
+func TestWatchingPrintsThePendingAnnotationsAsJSON(t *testing.T) {
+	client := newApp(t, enabled)
+	pendingAndResolved(t, client)
+
 	client.Command("debugbar:annotations:watch --json", laraveltest.Signal(os.Interrupt)).AssertSuccessful().
 		AssertOutputContains(`"note":"Still to do"`).
-		AssertOutputMissing("Already done")
+		AssertOutputMissing("Finished")
+}
+
+func TestWatchingWithAZeroIntervalFails(t *testing.T) {
+	client := newApp(t, enabled)
+
 	client.Command("debugbar:annotations:watch --interval 0").AssertExitCode(1)
 }
 

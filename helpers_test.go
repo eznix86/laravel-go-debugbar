@@ -5,6 +5,10 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -113,6 +117,14 @@ func hostRoutes(route *routing.Router, logger func() *slog.Logger) {
 		}
 		return web.NoContent()
 	})
+	route.Get("/bound", func(r *web.Request) *web.Response {
+		rows, err := db.From(r).QueryContext(r, "select ?", 7)
+		if err != nil {
+			return web.Fail(err)
+		}
+		rows.Close()
+		return web.NoContent()
+	})
 	route.Get("/orders", func(*web.Request) *web.Response { return web.View("orders.index", nil) })
 	route.Get("/dashboard", func(r *web.Request) *web.Response {
 		return web.View("dashboard", map[string]any{"user": "Taylor", "password": "secret"})
@@ -187,4 +199,45 @@ func recordOf(t testing.TB, client *laraveltest.Client, res *webtest.Response) d
 	}
 
 	return client.WithIP("127.0.0.1").Get("/_debugbar/requests/" + id).AssertOK().JSON[debugbar.Record]()
+}
+
+func onlyRecord(t testing.TB, client *laraveltest.Client) debugbar.Record {
+	t.Helper()
+
+	local := client.WithIP("127.0.0.1")
+	listed := local.Get("/_debugbar/requests").AssertOK().JSON[[]struct {
+		ID uint64 `json:"id"`
+	}]()
+	if len(listed) != 1 {
+		t.Fatalf("got %d records, want 1", len(listed))
+	}
+
+	return local.Get("/_debugbar/requests/" + strconv.FormatUint(listed[0].ID, 10)).AssertOK().JSON[debugbar.Record]()
+}
+
+func activitiesOf(rec debugbar.Record, kind debugbar.ActivityKind) []debugbar.Activity {
+	return slices.DeleteFunc(slices.Clone(rec.Activity), func(a debugbar.Activity) bool { return a.Kind != kind })
+}
+
+func storedRecord(t testing.TB, id uint64, content string) *laraveltest.Client {
+	t.Helper()
+	directory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(directory, strconv.FormatUint(id, 10)+".json"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	return newApp(t, enabledWith(map[string]string{"DEBUGBAR_STORAGE": "file", "DEBUGBAR_STORAGE_PATH": directory}))
+}
+
+func writeFiles(t testing.TB, root string, paths ...string) {
+	t.Helper()
+	for _, path := range paths {
+		file := filepath.Join(root, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

@@ -43,3 +43,40 @@ func TestClearDeletesTheHistory(t *testing.T) {
 	client.Command("debugbar:clear").AssertSuccessful()
 	client.Command("debugbar:find").AssertErrorOutputContains("no stored records")
 }
+
+func TestQueriesPrintsJSONWithDuplicatesAndRepeatedShapes(t *testing.T) {
+	client := newApp(t, enabled)
+	client.Get("/work")
+
+	client.Command("debugbar:queries latest --json").AssertSuccessful().
+		AssertOutputContains(`"duplicates": 2`).
+		AssertOutputContains(`"excluded": 0`).
+		AssertOutputContains(`"plans": {}`).
+		AssertOutputContains(`"sql": "select 1"`).
+		AssertOutputContains(`"explainable": true`).
+		AssertOutputContains(`"count": 2`)
+}
+
+func TestQueriesExplainsEachSelectUnderItsNumber(t *testing.T) {
+	client := newApp(t, enabled)
+	client.Get("/work")
+
+	client.Command("debugbar:queries latest --explain").AssertSuccessful().
+		AssertOutputContains("Plan for query #0:\n  SCAN CONSTANT ROW\nPlan for query #1:\n  SCAN CONSTANT ROW")
+}
+
+func TestQueriesPrintsThePlansInItsJSONWithExplain(t *testing.T) {
+	client := newApp(t, enabled)
+	client.Get("/work")
+
+	client.Command("debugbar:queries latest --json --explain").AssertSuccessful().
+		AssertOutputContains(`"plans": {`).
+		AssertOutputContains(`"0": [` + "\n" + `      "SCAN CONSTANT ROW"`)
+}
+
+func TestQueriesSkipsThePlanOfAQueryThatCannotBeExplained(t *testing.T) {
+	client := newApp(t, enabledWith(map[string]string{"DEBUGBAR_EXPLAIN": "false"}))
+	client.Get("/work")
+
+	client.Command("debugbar:queries latest --explain").AssertSuccessful().AssertOutputMissing("Plan for query")
+}

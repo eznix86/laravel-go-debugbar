@@ -324,9 +324,7 @@ func TestEmbeddingsShowAsOneEntryWithTheirProviderAndModel(t *testing.T) {
 }
 
 func TestARecordStoredBeforeAIActivityWasCollectedStillLoads(t *testing.T) {
-	var record debugbar.Record
+	client := storedRecord(t, 1, `{"id":1,"kind":"request","activity":[]}`)
 
-	if err := json.Unmarshal([]byte(`{"id":1,"kind":"request","activity":[]}`), &record); err != nil || len(record.AI) != 0 {
-		t.Fatalf("got %+v, %v", record.AI, err)
-	}
+	client.WithIP("127.0.0.1").Get("/_debugbar/requests/1").AssertOK().AssertJSONCount("ai", 0)
 }
