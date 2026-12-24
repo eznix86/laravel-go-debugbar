@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -255,4 +256,50 @@ func onlyRecord(t testing.TB, client *laraveltest.Client) debugbar.Record {
 	}
 
 	return local.Get("/_debugbar/requests/" + strconv.FormatUint(listed[0].ID, 10)).AssertOK().JSON[debugbar.Record]()
+}
+
+func TestTheSoftLimitMessageIsRecordedOnceWhenExcludedQueriesComeBeforeKeptOnes(t *testing.T) {
+	client := newApp(t, enabledWith(map[string]string{
+		"DEBUGBAR_QUERY_SOFT_LIMIT":    "0",
+		"DEBUGBAR_QUERY_EXCLUDE_PATHS": "noisy_queries_test.go",
+	}))
+
+	rec := recordOf(t, client, client.Get("/mixed-queries").AssertNoContent())
+
+	var limits []string
+	for _, message := range rec.Messages {
+		if strings.Contains(message.Message, "soft limit") {
+			limits = append(limits, message.Message)
+		}
+	}
+	if len(limits) != 1 || rec.QueriesExcluded != 3 || len(rec.Queries) != 2 {
+		t.Errorf("got %d soft limit messages, %d excluded and %d kept queries, want 1, 3 and 2", len(limits), rec.QueriesExcluded, len(rec.Queries))
+	}
+}
+
+func TestADisabledRouteCollectorDropsTheRouteAndItsName(t *testing.T) {
+	client := newApp(t, enabledWith(map[string]string{"DEBUGBAR_DISABLED_COLLECTORS": "route"}))
+
+	rec := recordOf(t, client, client.Get("/dashboard").AssertOK())
+
+	if rec.Route != nil || rec.RouteName != nil {
+		t.Errorf("got route %v and name %v, want neither", rec.Route, rec.RouteName)
+	}
+}
+
+func TestTwoRequestsReadingTheSameRecordDoNotRace(t *testing.T) {
+	client := newApp(t, enabled)
+	client.Get("/page").AssertOK()
+	local := client.WithIP("127.0.0.1")
+	id := strconv.FormatUint(onlyRecord(t, client).ID, 10)
+
+	var group sync.WaitGroup
+	for range 2 {
+		group.Go(func() {
+			for range 50 {
+				local.Get("/_debugbar/requests/" + id).AssertOK()
+			}
+		})
+	}
+	group.Wait()
 }

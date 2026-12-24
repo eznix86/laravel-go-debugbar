@@ -192,10 +192,6 @@ func (d *Debugbar) captureQuery(rec *recorder, record slog.Record, fields Pairs)
 			return
 		}
 		detailed := recorded < cfg.QuerySoftLimit
-		if recorded == cfg.QuerySoftLimit {
-			c.messages = append(c.messages, limitMessage(rec.since(finished),
-				fmt.Sprintf("The query soft limit of %d was reached. Later queries have no backtrace.", cfg.QuerySoftLimit)))
-		}
 
 		app, first := d.frames.of(pcs)
 		location := first
@@ -211,6 +207,11 @@ func (d *Debugbar) captureQuery(rec *recorder, record slog.Record, fields Pairs)
 				c.queriesExcluded++
 				return
 			}
+		}
+
+		if recorded == cfg.QuerySoftLimit {
+			c.messages = append(c.messages, limitMessage(rec.since(finished),
+				fmt.Sprintf("The query soft limit of %d was reached. Later queries have no backtrace.", cfg.QuerySoftLimit)))
 		}
 
 		selecting := isSelect(sql)

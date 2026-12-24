@@ -119,6 +119,10 @@ func (f *FileStorage) index() string {
 	return filepath.Join(f.Directory, "index.jsonl")
 }
 
+func (f *FileStorage) indexLock() string {
+	return filepath.Join(f.Directory, "index.lock")
+}
+
 func (f *FileStorage) file(id uint64) string {
 	return filepath.Join(f.Directory, strconv.FormatUint(id, 10)+".json")
 }
@@ -140,6 +144,11 @@ func (f *FileStorage) Save(_ context.Context, rec *Record) error {
 	if err != nil {
 		return err
 	}
+	lock, err := lockFile(f.indexLock())
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	index, err := os.OpenFile(f.index(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
@@ -206,7 +215,7 @@ func (f *FileStorage) Clear(_ context.Context) error {
 		return err
 	}
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), "annotations") {
+		if strings.HasPrefix(entry.Name(), "annotations") || entry.Name() == filepath.Base(f.indexLock()) {
 			continue
 		}
 		if err := os.RemoveAll(filepath.Join(f.Directory, entry.Name())); err != nil {
@@ -305,6 +314,14 @@ func (f *FileStorage) DeleteAnnotation(_ context.Context, id uint64) error {
 func (f *FileStorage) Prune(_ context.Context, keep int, oldest uint64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := os.MkdirAll(f.Directory, 0o755); err != nil {
+		return err
+	}
+	lock, err := lockFile(f.indexLock())
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	summaries, err := f.oldestFirst()
 	if err != nil {
 		return err

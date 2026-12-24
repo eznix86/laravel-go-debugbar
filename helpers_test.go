@@ -98,6 +98,21 @@ func hostRoutes(route *routing.Router, logger func() *slog.Logger) {
 			return err
 		})
 	})
+	route.Get("/mixed-queries", func(r *web.Request) *web.Response {
+		for range 3 {
+			if err := noisyQuery(r); err != nil {
+				return web.Fail(err)
+			}
+		}
+		for range 2 {
+			rows, err := db.From(r).QueryContext(r, "select 1")
+			if err != nil {
+				return web.Fail(err)
+			}
+			rows.Close()
+		}
+		return web.NoContent()
+	})
 	route.Get("/orders", func(*web.Request) *web.Response { return web.View("orders.index", nil) })
 	route.Get("/dashboard", func(r *web.Request) *web.Response {
 		return web.View("dashboard", map[string]any{"user": "Taylor", "password": "secret"})
