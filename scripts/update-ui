@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+
+if [ $# -ne 1 ]; then
+  echo "usage: scripts/update-ui <version>" >&2
+  exit 1
+fi
+
+version=$1
+root=$(cd "$(dirname "$0")/.." && pwd)
+url=https://github.com/eznix86/laravel-debugbar-ui/releases/download/$version
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+curl -fsSL -o "$tmp/debugbar.js" "$url/debugbar.js"
+curl -fsSL -o "$tmp/debugbar.js.sha256" "$url/debugbar.js.sha256"
+(cd "$tmp" && shasum -a 256 -c debugbar.js.sha256)
+
+mv "$tmp/debugbar.js" "$root/resources/assets/debugbar.js"
+echo "$version" > "$root/resources/ui-version"

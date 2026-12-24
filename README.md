@@ -191,6 +191,10 @@ func (SlowRequests) Collect(rec *debugbar.Record) (any, bool) {
 
 [FEATURES.md](FEATURES.md) lists every feature and its state.
 
+## The interface
+
+The bar comes from [laravel-debugbar-ui](https://github.com/eznix86/laravel-debugbar-ui). It is one file, `resources/assets/debugbar.js`, with its CSS inside. `scripts/update-ui <version>` downloads a release, checks its checksum and replaces the file. The version in use is in `resources/ui-version`.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
