@@ -31,10 +31,11 @@ const (
 // AIUsage is the tokens a call reported. Cached and reasoning tokens are part
 // of the input and output tokens.
 type AIUsage struct {
-	InputTokens     uint64 `json:"input_tokens"`
-	OutputTokens    uint64 `json:"output_tokens"`
-	CachedTokens    uint64 `json:"cached_tokens"`
-	ReasoningTokens uint64 `json:"reasoning_tokens"`
+	InputTokens      uint64 `json:"input_tokens"`
+	OutputTokens     uint64 `json:"output_tokens"`
+	CachedTokens     uint64 `json:"cached_tokens"`
+	CacheWriteTokens uint64 `json:"cache_write_tokens"`
+	ReasoningTokens  uint64 `json:"reasoning_tokens"`
 }
 
 // AIDetails is what a non-agent AI call reports about itself. A field that is
@@ -61,8 +62,8 @@ func (d *AIDetails) orNil() *AIDetails {
 }
 
 // AISpan is one agent run, model call, tool call or other AI request. Parent
-// is the index in Record.AI of the run or tool that started it. No prompt,
-// output, tool argument or tool result is kept.
+// is the index in Record.AI of the run or tool that started it. Content is only
+// kept for agents that use [AI].
 type AISpan struct {
 	Kind         AIKind     `json:"kind"`
 	Name         string     `json:"name"`
@@ -75,6 +76,7 @@ type AISpan struct {
 	FinishReason *string    `json:"finish_reason"`
 	Error        *string    `json:"error"`
 	Details      *AIDetails `json:"details,omitempty"`
+	Content      *AIContent `json:"content,omitempty"`
 	Failovers    []string   `json:"failovers"`
 	Approvals    []string   `json:"approvals"`
 }
@@ -91,6 +93,7 @@ type aiTrace struct {
 	runs  map[string]int
 	steps map[string]int
 	tools map[aiCall]int
+	shown map[string]int
 }
 
 func (t *aiTrace) add(span AISpan, parent int) int {
@@ -128,6 +131,7 @@ func (d *Debugbar) trace(ctx context.Context, add func(r *recorder, t *aiTrace))
 	rec.collect(func(c *collected) {
 		if c.ai.runs == nil {
 			c.ai.runs, c.ai.steps, c.ai.tools = map[string]int{}, map[string]int{}, map[aiCall]int{}
+			c.ai.shown = map[string]int{}
 		}
 		add(rec, &c.ai)
 	})
@@ -278,7 +282,7 @@ func runFailed(ctx context.Context, _ *recorder, t *aiTrace, e ai.PromptFailed) 
 	run.Error = aiError(ctx, e.Err)
 }
 
-func stepStarted(_ context.Context, r *recorder, t *aiTrace, e ai.StepStarting) {
+func stepStarted(ctx context.Context, r *recorder, t *aiTrace, e ai.StepStarting) {
 	run := t.run(e.InvocationID)
 	if run >= 0 {
 		if previous, ok := t.step(e.InvocationID); ok && previous.Error != nil && previous.Provider != e.Provider {
@@ -286,10 +290,14 @@ func stepStarted(_ context.Context, r *recorder, t *aiTrace, e ai.StepStarting) 
 				previous.Provider+" → "+e.Provider+": "+*previous.Error)
 		}
 	}
-	t.steps[e.InvocationID] = t.add(AISpan{
+	index := t.add(AISpan{
 		Kind: AIModel, Name: e.Model, Provider: e.Provider, Model: e.Model,
 		StartMS: r.since(time.Now()),
 	}, run)
+	t.steps[e.InvocationID] = index
+	if pending := pendingStepFrom(ctx); pending != nil {
+		pending.attach(t, e.InvocationID, index)
+	}
 }
 
 func stepFinished(_ context.Context, _ *recorder, t *aiTrace, e ai.StepFinished) {
@@ -355,7 +363,7 @@ func (t *aiTrace) finish(now float64) []AISpan {
 func usageOf(u ai.Usage) *AIUsage {
 	usage := AIUsage{
 		InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
-		CachedTokens: u.CacheReadTokens, ReasoningTokens: u.ReasoningTokens,
+		CachedTokens: u.CacheReadTokens, CacheWriteTokens: u.CacheWriteTokens, ReasoningTokens: u.ReasoningTokens,
 	}
 	if usage == (AIUsage{}) {
 		return nil
@@ -389,18 +397,26 @@ var (
 )
 
 func scrub(text string, keys []string) string {
+	return cut(maskText(text, keys), longestError)
+}
+
+func cut(text string, limit int) string {
+	if runes := []rune(text); len(runes) > limit {
+		return string(runes[:limit]) + "…"
+	}
+
+	return text
+}
+
+func maskText(text string, keys []string) string {
 	for _, key := range keys {
 		if len(key) >= 4 {
 			text = strings.ReplaceAll(text, key, mask)
 		}
 	}
 	text = namedSecret.ReplaceAllString(text, "${1}"+mask)
-	text = shapedSecret.ReplaceAllString(text, mask)
-	if runes := []rune(text); len(runes) > longestError {
-		text = string(runes[:longestError]) + "…"
-	}
 
-	return text
+	return shapedSecret.ReplaceAllString(text, mask)
 }
 
 func configuredKeys(ctx context.Context) []string {
