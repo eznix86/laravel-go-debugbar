@@ -104,13 +104,17 @@ func mysqlPlan(ctx context.Context, pool *sql.DB, dialect, query string, paramet
 	}
 	for _, row := range rows {
 		if dialect == "mysql" {
-			lines = append(lines, strings.Split(fmt.Sprint(row[0]), "\n")...)
+			lines = append(lines, treeLines(fmt.Sprint(row[0]))...)
 			continue
 		}
 		lines = append(lines, fmt.Sprint(row...))
 	}
 
 	return lines, nil
+}
+
+func treeLines(tree string) []string {
+	return strings.Split(strings.TrimRight(tree, "\n"), "\n")
 }
 
 func postgresPlan(ctx context.Context, pool *sql.DB, query string, parameters int) ([]string, error) {
