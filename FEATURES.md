@@ -58,7 +58,7 @@ The Issue column links the issue that tracks the missing part.
 |---|---|---|---|
 | Agent runs, model calls and tool calls on the timeline, with tokens | done | nested by who called whom | |
 | AI tab: totals, then each run with its steps and tools | done | shown only when the request used AI | |
-| Embeddings, classification, images, audio, transcription | done | one row each | |
+| Embeddings, classification, images, audio, transcription | done | one row each, with counts, sizes and cache hits | |
 | Prompts, answers, tool arguments and tool results | wontfix | never stored | |
 | AI runs inside queued jobs | blocked | nothing inside a job is collected yet | |
 

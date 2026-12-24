@@ -37,22 +37,46 @@ type AIUsage struct {
 	ReasoningTokens uint64 `json:"reasoning_tokens"`
 }
 
+// AIDetails is what a non-agent AI call reports about itself. A field that is
+// zero is left out.
+type AIDetails struct {
+	Inputs       int     `json:"inputs,omitempty"`
+	Dimensions   int     `json:"dimensions,omitempty"`
+	CacheHits    int     `json:"cache_hits,omitempty"`
+	CacheMisses  int     `json:"cache_misses,omitempty"`
+	Questions    int     `json:"questions,omitempty"`
+	Images       int     `json:"images,omitempty"`
+	MimeType     string  `json:"mime_type,omitempty"`
+	Bytes        int     `json:"bytes,omitempty"`
+	Segments     int     `json:"segments,omitempty"`
+	AudioSeconds float64 `json:"audio_seconds,omitempty"`
+}
+
+func (d *AIDetails) orNil() *AIDetails {
+	if d == nil || *d == (AIDetails{}) {
+		return nil
+	}
+
+	return d
+}
+
 // AISpan is one agent run, model call, tool call or other AI request. Parent
 // is the index in Record.AI of the run or tool that started it. No prompt,
 // output, tool argument or tool result is kept.
 type AISpan struct {
-	Kind         AIKind   `json:"kind"`
-	Name         string   `json:"name"`
-	Provider     string   `json:"provider"`
-	Model        string   `json:"model"`
-	StartMS      float64  `json:"start_ms"`
-	DurationMS   *float64 `json:"duration_ms"`
-	Parent       *int     `json:"parent"`
-	Usage        *AIUsage `json:"usage"`
-	FinishReason *string  `json:"finish_reason"`
-	Error        *string  `json:"error"`
-	Failovers    []string `json:"failovers"`
-	Approvals    []string `json:"approvals"`
+	Kind         AIKind     `json:"kind"`
+	Name         string     `json:"name"`
+	Provider     string     `json:"provider"`
+	Model        string     `json:"model"`
+	StartMS      float64    `json:"start_ms"`
+	DurationMS   *float64   `json:"duration_ms"`
+	Parent       *int       `json:"parent"`
+	Usage        *AIUsage   `json:"usage"`
+	FinishReason *string    `json:"finish_reason"`
+	Error        *string    `json:"error"`
+	Details      *AIDetails `json:"details,omitempty"`
+	Failovers    []string   `json:"failovers"`
+	Approvals    []string   `json:"approvals"`
 }
 
 const (
@@ -130,43 +154,91 @@ func (d *Debugbar) aiListeners() []laravel.Listener {
 		aiListener(d, toolFailed),
 		aiListener(d, approvalRequested),
 		aiListener(d, func(ctx context.Context, r *recorder, t *aiTrace, e ai.EmbeddingsGenerated) {
-			t.media(r, AIEmbeddings, "Embeddings", e.Provider, e.Model, e.Duration, usageOf(e.Usage), nil)
+			t.media(r, mediaCall{
+				Kind: AIEmbeddings, Name: "Embeddings", Provider: e.Provider, Model: e.Model, Took: e.Duration,
+				Usage: usageOf(e.Usage),
+				Details: &AIDetails{
+					Inputs: e.InputCount, Dimensions: e.Dimensions, CacheHits: e.CacheHits, CacheMisses: e.CacheMisses,
+				},
+			})
 		}),
 		aiListener(d, func(ctx context.Context, r *recorder, t *aiTrace, e ai.EmbeddingsFailed) {
-			t.media(r, AIEmbeddings, "Embeddings", e.Provider, e.Model, e.Duration, nil, aiError(ctx, e.Err))
+			t.media(r, mediaCall{
+				Kind: AIEmbeddings, Name: "Embeddings", Provider: e.Provider, Model: e.Model, Took: e.Duration,
+				Failure: aiError(ctx, e.Err), Details: &AIDetails{Inputs: e.InputCount},
+			})
 		}),
 		aiListener(d, func(ctx context.Context, r *recorder, t *aiTrace, e ai.Classified) {
-			t.media(r, AIClassification, "Classification", e.Provider, e.Model, e.Duration, usageOf(e.Usage), nil)
+			t.media(r, mediaCall{
+				Kind: AIClassification, Name: "Classification", Provider: e.Provider, Model: e.Model, Took: e.Duration,
+				Usage: usageOf(e.Usage), Details: &AIDetails{Questions: e.QuestionCount},
+			})
 		}),
 		aiListener(d, func(ctx context.Context, r *recorder, t *aiTrace, e ai.ClassificationFailed) {
-			t.media(r, AIClassification, "Classification", e.Provider, e.Model, e.Duration, nil, aiError(ctx, e.Err))
+			t.media(r, mediaCall{
+				Kind: AIClassification, Name: "Classification", Provider: e.Provider, Model: e.Model, Took: e.Duration,
+				Failure: aiError(ctx, e.Err), Details: &AIDetails{Questions: e.QuestionCount},
+			})
 		}),
 		aiListener(d, func(ctx context.Context, r *recorder, t *aiTrace, e ai.ImageGenerated) {
-			t.media(r, AIImage, "Image", e.Provider, e.Model, e.Duration, usageOf(e.Usage.Usage), nil)
+			t.media(r, mediaCall{
+				Kind: AIImage, Name: "Image", Provider: e.Provider, Model: e.Model, Took: e.Duration,
+				Usage: usageOf(e.Usage.Usage), Details: &AIDetails{Images: e.ImageCount},
+			})
 		}),
 		aiListener(d, func(ctx context.Context, r *recorder, t *aiTrace, e ai.ImageFailed) {
-			t.media(r, AIImage, "Image", e.Provider, e.Model, e.Duration, nil, aiError(ctx, e.Err))
+			t.media(r, mediaCall{
+				Kind: AIImage, Name: "Image", Provider: e.Provider, Model: e.Model, Took: e.Duration,
+				Failure: aiError(ctx, e.Err),
+			})
 		}),
 		aiListener(d, func(ctx context.Context, r *recorder, t *aiTrace, e ai.AudioGenerated) {
-			t.media(r, AIAudio, "Audio", e.Provider, e.Model, e.Duration, usageOf(e.Usage), nil)
+			t.media(r, mediaCall{
+				Kind: AIAudio, Name: "Audio", Provider: e.Provider, Model: e.Model, Took: e.Duration,
+				Usage: usageOf(e.Usage), Details: &AIDetails{MimeType: e.MimeType, Bytes: e.ByteLen},
+			})
 		}),
 		aiListener(d, func(ctx context.Context, r *recorder, t *aiTrace, e ai.AudioFailed) {
-			t.media(r, AIAudio, "Audio", e.Provider, e.Model, e.Duration, nil, aiError(ctx, e.Err))
+			t.media(r, mediaCall{
+				Kind: AIAudio, Name: "Audio", Provider: e.Provider, Model: e.Model, Took: e.Duration,
+				Failure: aiError(ctx, e.Err),
+			})
 		}),
 		aiListener(d, func(ctx context.Context, r *recorder, t *aiTrace, e ai.TranscriptionGenerated) {
-			t.media(r, AITranscription, "Transcription", e.Provider, e.Model, e.Duration, usageOf(e.Usage.Usage), nil)
+			details := &AIDetails{Segments: e.SegmentCount}
+			if e.Usage.AudioSeconds != nil {
+				details.AudioSeconds = *e.Usage.AudioSeconds
+			}
+			t.media(r, mediaCall{
+				Kind: AITranscription, Name: "Transcription", Provider: e.Provider, Model: e.Model, Took: e.Duration,
+				Usage: usageOf(e.Usage.Usage), Details: details,
+			})
 		}),
 		aiListener(d, func(ctx context.Context, r *recorder, t *aiTrace, e ai.TranscriptionFailed) {
-			t.media(r, AITranscription, "Transcription", e.Provider, e.Model, e.Duration, nil, aiError(ctx, e.Err))
+			t.media(r, mediaCall{
+				Kind: AITranscription, Name: "Transcription", Provider: e.Provider, Model: e.Model, Took: e.Duration,
+				Failure: aiError(ctx, e.Err),
+			})
 		}),
 	}
 }
 
-func (t *aiTrace) media(r *recorder, kind AIKind, name, provider, model string, took time.Duration, usage *AIUsage, failure *string) {
+type mediaCall struct {
+	Kind     AIKind
+	Name     string
+	Provider string
+	Model    string
+	Took     time.Duration
+	Usage    *AIUsage
+	Failure  *string
+	Details  *AIDetails
+}
+
+func (t *aiTrace) media(r *recorder, call mediaCall) {
 	t.add(AISpan{
-		Kind: kind, Name: name, Provider: provider, Model: model,
-		StartMS: r.since(time.Now().Add(-took)), DurationMS: ptr(milliseconds(took)),
-		Usage: usage, Error: failure,
+		Kind: call.Kind, Name: call.Name, Provider: call.Provider, Model: call.Model,
+		StartMS: r.since(time.Now().Add(-call.Took)), DurationMS: ptr(milliseconds(call.Took)),
+		Usage: call.Usage, Error: call.Failure, Details: call.Details.orNil(),
 	}, -1)
 }
 
