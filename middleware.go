@@ -250,14 +250,7 @@ func (d *Debugbar) session(r *web.Request, stored *Record) {
 	}
 	s := r.Session()
 	if d.cfg.CollectSession {
-		values := map[string]any{}
-		for key, value := range s.All() {
-			if strings.HasPrefix(key, "_") && strings.Contains(key, "token") || d.cfg.masks(key) {
-				value = mask
-			}
-			values[key] = value
-		}
-		stored.Session = values
+		stored.Session = d.maskedSession(s.All())
 	}
 	if d.cfg.CollectUser {
 		if id := s.Get(session.UserIDKey); id != nil && id != "" {
@@ -266,6 +259,39 @@ func (d *Debugbar) session(r *web.Request, stored *Record) {
 			stored.User = map[string]any{"guest": true}
 		}
 	}
+}
+
+var sessionSecretNames = []string{"password", "token", "secret", "api_key", "credentials"}
+
+func (d *Debugbar) maskedSession(values map[string]any) map[string]any {
+	masked := make(map[string]any, len(values))
+	for key, value := range values {
+		lower := strings.ToLower(key)
+		switch {
+		case d.cfg.masks(key) || slices.ContainsFunc(sessionSecretNames, func(secret string) bool { return strings.Contains(lower, secret) }):
+			masked[key] = mask
+		default:
+			masked[key] = d.maskedSessionValue(value)
+		}
+	}
+
+	return masked
+}
+
+func (d *Debugbar) maskedSessionValue(value any) any {
+	switch value := value.(type) {
+	case map[string]any:
+		return d.maskedSession(value)
+	case []any:
+		copied := make([]any, len(value))
+		for i, inner := range value {
+			copied[i] = d.maskedSessionValue(inner)
+		}
+
+		return copied
+	}
+
+	return value
 }
 
 // views records the view the request rendered. Inertia renders its root view

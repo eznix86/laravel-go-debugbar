@@ -87,14 +87,16 @@ func (h *History) oldestKeptID() uint64 {
 // Find returns the record with id.
 func (h *History) Find(ctx context.Context, id uint64) (*Record, error) {
 	rec, err := h.storage.Find(ctx, id)
-	if rec != nil {
-		rec.Phases = orEmpty(rec.Phases)
-		for i := range rec.Phases {
-			rec.Phases[i].Includes = orEmpty(rec.Phases[i].Includes)
-		}
+	if rec == nil {
+		return nil, err
+	}
+	found := *rec
+	found.Phases = slices.Clone(orEmpty(rec.Phases))
+	for i := range found.Phases {
+		found.Phases[i].Includes = orEmpty(found.Phases[i].Includes)
 	}
 
-	return rec, err
+	return &found, err
 }
 
 // Latest returns the newest record, or nil.
@@ -192,7 +194,7 @@ func (h *History) strip(rec *Record) {
 		rec.MemoryPeakBytes = nil
 	}
 	if h.off("route") {
-		rec.Route, rec.Handler, rec.HandlerLocation, rec.Middleware = nil, nil, nil, []string{}
+		rec.Route, rec.RouteName, rec.Handler, rec.HandlerLocation, rec.Middleware = nil, nil, nil, nil, []string{}
 		phases := slices.Clone(rec.Phases)
 		for i := range phases {
 			if phases[i].Kind == PhaseHandler {
