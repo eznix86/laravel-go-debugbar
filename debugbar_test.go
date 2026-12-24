@@ -81,6 +81,21 @@ func TestTheConfigTabShowsTheConfiguration(t *testing.T) {
 	local(newApp(t, enabled)).Get("/_debugbar/config").AssertOK().AssertSee("MaxConnections")
 }
 
+func TestTheConfigTabMasksSecretsAtEveryDepth(t *testing.T) {
+	client := newApp(t, enabled, laraveltest.Env(map[string]string{
+		"APP_KEY":           "base64:APP-KEY-SECRET",
+		"APP_PREVIOUS_KEYS": "OLD-KEY-SECRET",
+		"ANTHROPIC_API_KEY": "ANTHROPIC-SECRET",
+	}))
+
+	res := local(client).Get("/_debugbar/config").AssertOK()
+
+	for _, secret := range []string{"APP-KEY-SECRET", "OLD-KEY-SECRET", "ANTHROPIC-SECRET"} {
+		res.AssertDontSee(secret)
+	}
+	res.AssertSee(`\"Key\": \"••••••\"`).AssertSee(`\"APIKey\": \"••••••\"`)
+}
+
 func TestMailSMSSlackAndLogBroadcastsSentThroughTheFrameworkAreRecordedAsTheirConceptWithoutTheWebhook(t *testing.T) {
 	slackAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
 	t.Cleanup(slackAPI.Close)

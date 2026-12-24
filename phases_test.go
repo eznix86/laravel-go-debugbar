@@ -3,8 +3,7 @@ package debugbar_test
 import (
 	"errors"
 	"io"
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,16 +21,19 @@ import (
 
 const slice = 40 * time.Millisecond
 
-func slowAround(next web.Next, r *web.Request) *web.Response {
+var slowMiddleware = web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
 	time.Sleep(slice)
 	res := next(r)
 	time.Sleep(slice)
 
 	return res
-}
+})
 
 func phaseApp(t testing.TB, change func(m *laravel.Middleware), env map[string]string) *laraveltest.Client {
 	t.Helper()
+	if change == nil {
+		change = func(*laravel.Middleware) {}
+	}
 	all := map[string]string{"DATABASE_URL": "sqlite::memory:", "DEBUGBAR_STORAGE": "memory", "DEBUGBAR_ENABLED": "true"}
 	for name, value := range env {
 		all[name] = value
@@ -93,7 +95,7 @@ func phaseDetails(rec debugbar.Record) []string {
 
 func TestPhasesSplitGlobalMiddlewareBeforeAndAfterFromTheHandler(t *testing.T) {
 	client := phaseApp(t, func(m *laravel.Middleware) {
-		m.Global.Append(web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response { return slowAround(next, r) }))
+		m.Global.Append(slowMiddleware)
 	}, nil)
 
 	rec := recordOf(t, client, client.Get("/slow").AssertOK())
@@ -105,13 +107,20 @@ func TestPhasesSplitGlobalMiddlewareBeforeAndAfterFromTheHandler(t *testing.T) {
 	if before.DurationMS < ms(slice) || handler.DurationMS < ms(slice) || handler.DurationMS > ms(slice)*1.9 || after.DurationMS < ms(slice) {
 		t.Fatalf("got before %.1f handler %.1f after %.1f ms, want each at least %.0f and the handler under %.0f", before.DurationMS, handler.DurationMS, after.DurationMS, ms(slice), ms(slice)*1.9)
 	}
-	if rec.Handler == nil || handler.Detail != *rec.Handler {
-		t.Fatalf("got handler phase %q, want the record's handler %v", handler.Detail, rec.Handler)
+}
+
+func TestTheHandlerPhaseIsNamedAfterTheRecordsHandler(t *testing.T) {
+	client := phaseApp(t, nil, nil)
+
+	rec := recordOf(t, client, client.Get("/slow").AssertOK())
+
+	if rec.Handler == nil || rec.Phases[1].Detail != *rec.Handler {
+		t.Fatalf("got handler phase %q, want the record's handler %v", rec.Phases[1].Detail, rec.Handler)
 	}
 }
 
 func TestPhasesRunInTimeOrderWithoutGaps(t *testing.T) {
-	client := phaseApp(t, func(m *laravel.Middleware) {}, nil)
+	client := phaseApp(t, nil, nil)
 
 	rec := recordOf(t, client, client.Get("/slow").AssertOK())
 
@@ -129,7 +138,7 @@ func TestPhasesRunInTimeOrderWithoutGaps(t *testing.T) {
 
 func TestWebMiddlewareTheAppAddsRunsInsideTheHandlerPhase(t *testing.T) {
 	client := phaseApp(t, func(m *laravel.Middleware) {
-		m.Web.Append(web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response { return slowAround(next, r) }))
+		m.Web.Append(slowMiddleware)
 	}, nil)
 
 	rec := recordOf(t, client, client.Get("/slow").AssertOK())
@@ -141,7 +150,7 @@ func TestWebMiddlewareTheAppAddsRunsInsideTheHandlerPhase(t *testing.T) {
 
 func TestWebMiddlewareTheAppPrependsRunsBeforeTheHandlerPhase(t *testing.T) {
 	client := phaseApp(t, func(m *laravel.Middleware) {
-		m.Web.Prepend(web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response { return slowAround(next, r) }))
+		m.Web.Prepend(slowMiddleware)
 	}, nil)
 
 	rec := recordOf(t, client, client.Get("/slow").AssertOK())
@@ -167,7 +176,7 @@ func TestMiddlewareThatAnswersItselfIsOneBeforePhaseWithNoHandler(t *testing.T) 
 }
 
 func TestAHandlerThatReturnsAnErrorStillGivesThreePhases(t *testing.T) {
-	client := phaseApp(t, func(m *laravel.Middleware) {}, nil)
+	client := phaseApp(t, nil, nil)
 
 	rec := recordOf(t, client, client.Get("/fail").AssertStatus(500))
 
@@ -177,7 +186,7 @@ func TestAHandlerThatReturnsAnErrorStillGivesThreePhases(t *testing.T) {
 }
 
 func TestTheHandlerPhaseOfAStreamedBodyEndsWhenTheHandlerReturns(t *testing.T) {
-	client := phaseApp(t, func(m *laravel.Middleware) {}, nil)
+	client := phaseApp(t, nil, nil)
 
 	rec := recordOf(t, client, client.Get("/stream").AssertOK())
 
@@ -187,7 +196,7 @@ func TestTheHandlerPhaseOfAStreamedBodyEndsWhenTheHandlerReturns(t *testing.T) {
 }
 
 func TestARouteOutsideTheWebAndAPIGroupsIsOneHandlerPhase(t *testing.T) {
-	client := phaseApp(t, func(m *laravel.Middleware) {}, nil)
+	client := phaseApp(t, nil, nil)
 
 	rec := recordOf(t, client, client.Get("/hook").AssertStatus(204))
 
@@ -197,7 +206,7 @@ func TestARouteOutsideTheWebAndAPIGroupsIsOneHandlerPhase(t *testing.T) {
 }
 
 func TestTheTimelineSwitchTurnsPhasesOff(t *testing.T) {
-	client := phaseApp(t, func(m *laravel.Middleware) {}, map[string]string{"DEBUGBAR_DISABLED_COLLECTORS": "timeline"})
+	client := phaseApp(t, nil, map[string]string{"DEBUGBAR_DISABLED_COLLECTORS": "timeline"})
 
 	rec := recordOf(t, client, client.Get("/slow").AssertOK())
 
@@ -207,30 +216,24 @@ func TestTheTimelineSwitchTurnsPhasesOff(t *testing.T) {
 }
 
 func TestTheRouteMiddlewareListHidesThePhaseMarker(t *testing.T) {
-	client := phaseApp(t, func(m *laravel.Middleware) {}, nil)
+	client := phaseApp(t, nil, nil)
 
-	rec := recordOf(t, client, client.Get("/slow").AssertOK())
+	rec := recordOf(t, client, client.Get("/guarded").AssertStatus(204))
 
-	for _, name := range rec.Middleware {
-		if strings.Contains(name, "phaseMarker") {
-			t.Fatalf("got %v, want no phase marker", rec.Middleware)
-		}
+	want := []string{"go.laravel.com/middleware.EncryptCookies", "go.laravel.com/middleware.StartSession", "go.laravel.com/middleware.ValidateCSRFToken", "github.com/eznix86/laravel-go-debugbar_test.routeLevel"}
+	if !slices.Equal(rec.Middleware, want) {
+		t.Fatalf("got %v, want %v without the phase marker", rec.Middleware, want)
 	}
 }
 
 func TestARecordStoredBeforePhasesExistedLoadsWithNone(t *testing.T) {
-	dir := t.TempDir()
-	old := `{"id":7,"kind":"request","time_ms":1,"method":"GET","uri":"/old","status":200,"duration_ms":1.5,"queries":[],"messages":[],"activity":[],"measures":[],"custom":[],"ai":[]}`
-	if err := os.WriteFile(filepath.Join(dir, "7.json"), []byte(old), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	client := phaseApp(t, func(m *laravel.Middleware) {}, map[string]string{"DEBUGBAR_STORAGE": "file", "DEBUGBAR_STORAGE_PATH": dir})
+	client := storedRecord(t, 7, `{"id":7,"kind":"request","time_ms":1,"method":"GET","uri":"/old","status":200,"duration_ms":1.5,"queries":[],"messages":[],"activity":[],"measures":[],"custom":[],"ai":[]}`)
 
 	client.WithIP("127.0.0.1").Get("/_debugbar/requests/7").AssertOK().AssertJSONPath("uri", "/old").AssertJSONCount("phases", 0)
 }
 
 func TestAHandlerThatPanicsStillGivesThreePhases(t *testing.T) {
-	client := phaseApp(t, func(m *laravel.Middleware) {}, nil)
+	client := phaseApp(t, nil, nil)
 
 	rec := recordOf(t, client, client.Get("/panic").AssertStatus(500))
 
@@ -247,10 +250,19 @@ func TestTheHandlerPhaseListsTheMiddlewareThatRunsInsideIt(t *testing.T) {
 
 	rec := recordOf(t, client, client.Get("/guarded").AssertStatus(204))
 
-	handler := rec.Phases[1]
-	if got := handler.Includes; len(got) != 2 || !strings.HasSuffix(got[0], ".appended") || !strings.HasSuffix(got[1], ".routeLevel") {
-		t.Fatalf("got includes %v, want the appended and the route-level middleware only", handler.Includes)
+	if got := rec.Phases[1].Includes; len(got) != 2 || !strings.HasSuffix(got[0], ".appended") || !strings.HasSuffix(got[1], ".routeLevel") {
+		t.Fatalf("got includes %v, want the appended and the route-level middleware only", got)
 	}
+}
+
+func TestTheMiddlewarePhasesListNoIncludes(t *testing.T) {
+	client := phaseApp(t, func(m *laravel.Middleware) {
+		m.Web.Prepend(web.MiddlewareFunc(prepended))
+		m.Web.Append(web.MiddlewareFunc(appended))
+	}, nil)
+
+	rec := recordOf(t, client, client.Get("/guarded").AssertStatus(204))
+
 	for _, phase := range []debugbar.Phase{rec.Phases[0], rec.Phases[2]} {
 		if phase.Includes == nil || len(phase.Includes) != 0 {
 			t.Fatalf("got %+v, want empty includes on a middleware phase", phase)
@@ -259,7 +271,7 @@ func TestTheHandlerPhaseListsTheMiddlewareThatRunsInsideIt(t *testing.T) {
 }
 
 func TestARouteOutsideTheGroupsListsAllItsMiddlewareInTheHandlerPhase(t *testing.T) {
-	client := phaseApp(t, func(m *laravel.Middleware) {}, nil)
+	client := phaseApp(t, nil, nil)
 
 	rec := recordOf(t, client, client.Get("/hook").AssertStatus(204))
 
@@ -269,23 +281,28 @@ func TestARouteOutsideTheGroupsListsAllItsMiddlewareInTheHandlerPhase(t *testing
 }
 
 func TestARecordWithPhasesThatLackIncludesLoadsThemEmpty(t *testing.T) {
-	dir := t.TempDir()
-	old := `{"id":8,"kind":"request","time_ms":1,"method":"GET","uri":"/old","status":200,"duration_ms":1.5,"queries":[],"messages":[],"activity":[],"measures":[],"custom":[],"ai":[],"phases":[{"kind":"handler","detail":"x","start_ms":0,"duration_ms":1}]}`
-	if err := os.WriteFile(filepath.Join(dir, "8.json"), []byte(old), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	client := phaseApp(t, func(m *laravel.Middleware) {}, map[string]string{"DEBUGBAR_STORAGE": "file", "DEBUGBAR_STORAGE_PATH": dir})
+	client := storedRecord(t, 8, `{"id":8,"kind":"request","time_ms":1,"method":"GET","uri":"/old","status":200,"duration_ms":1.5,"queries":[],"messages":[],"activity":[],"measures":[],"custom":[],"ai":[],"phases":[{"kind":"handler","detail":"x","start_ms":0,"duration_ms":1}]}`)
 
 	client.WithIP("127.0.0.1").Get("/_debugbar/requests/8").AssertOK().AssertJSONCount("phases.0.includes", 0)
 }
 
-func TestTheRouteSwitchClearsTheHandlerNameAndIncludesButKeepsTheTimings(t *testing.T) {
-	client := phaseApp(t, func(m *laravel.Middleware) {}, map[string]string{"DEBUGBAR_DISABLED_COLLECTORS": "route"})
+func TestTheRouteSwitchClearsTheHandlerNameAndIncludes(t *testing.T) {
+	client := phaseApp(t, nil, map[string]string{"DEBUGBAR_DISABLED_COLLECTORS": "route"})
 
 	rec := recordOf(t, client, client.Get("/guarded").AssertStatus(204))
 
 	handler := rec.Phases[1]
-	if len(rec.Phases) != 3 || handler.Kind != "handler" || handler.Detail != "" || handler.Includes == nil || len(handler.Includes) != 0 || rec.Phases[0].Detail != "before" || rec.Phases[2].Detail != "after" {
-		t.Fatalf("got %+v, want three phases with the handler's name and includes cleared", rec.Phases)
+	if handler.Kind != "handler" || handler.Detail != "" || handler.Includes == nil || len(handler.Includes) != 0 {
+		t.Fatalf("got %+v, want the handler phase without its name and includes", handler)
+	}
+}
+
+func TestTheRouteSwitchKeepsTheThreePhaseTimings(t *testing.T) {
+	client := phaseApp(t, nil, map[string]string{"DEBUGBAR_DISABLED_COLLECTORS": "route"})
+
+	rec := recordOf(t, client, client.Get("/guarded").AssertStatus(204))
+
+	if got := phaseDetails(rec); len(got) != 3 || rec.Phases[0].Detail != "before" || rec.Phases[2].Detail != "after" {
+		t.Fatalf("got %v, want before, handler and after", got)
 	}
 }

@@ -1,6 +1,8 @@
 package debugbar_test
 
 import (
+	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -9,7 +11,6 @@ import (
 	"time"
 
 	"go.laravel.com/event"
-	"go.laravel.com/laraveltest"
 	"go.laravel.com/queue"
 
 	debugbar "github.com/eznix86/laravel-go-debugbar"
@@ -82,7 +83,7 @@ func TestLogLinesAndHelpersShowInTheMessagesTab(t *testing.T) {
 	}
 }
 
-func TestMeasuresAndCustomTabsAreRecorded(t *testing.T) {
+func TestAMeasureIsRecordedWithItsLabelParamsAndDuration(t *testing.T) {
 	client := newApp(t, enabled)
 
 	rec := recordOf(t, client, client.Get("/work").AssertOK())
@@ -90,6 +91,13 @@ func TestMeasuresAndCustomTabsAreRecorded(t *testing.T) {
 	if len(rec.Measures) != 1 || rec.Measures[0].Label != "report" || rec.Measures[0].Params.Value("rows") != "42" || rec.Measures[0].DurationMS < 1 {
 		t.Fatalf("got %+v, want the report measure", rec.Measures)
 	}
+}
+
+func TestACustomTabIsRecordedWithItsName(t *testing.T) {
+	client := newApp(t, enabled)
+
+	rec := recordOf(t, client, client.Get("/work").AssertOK())
+
 	if len(rec.Custom) != 1 || rec.Custom[0].Name != "payments" {
 		t.Fatalf("got %+v, want the payments tab", rec.Custom)
 	}
@@ -100,8 +108,8 @@ func TestAReportedErrorShowsInTheExceptionsTab(t *testing.T) {
 
 	rec := recordOf(t, client, client.Get("/fail").AssertStatus(500))
 
-	i := slices.IndexFunc(rec.Activity, func(a debugbar.Activity) bool { return a.Kind == debugbar.ActivityExceptions })
-	if i < 0 || rec.Activity[i].Message != "the payment gateway timed out" || rec.Status != 500 {
+	exceptions := activitiesOf(rec, debugbar.ActivityExceptions)
+	if len(exceptions) != 1 || exceptions[0].Message != "the payment gateway timed out" || rec.Status != 500 {
 		t.Fatalf("got status %d and %+v, want the reported error", rec.Status, rec.Activity)
 	}
 }
@@ -115,11 +123,17 @@ func TestARedirectStacksItsRecordOntoTheNextPage(t *testing.T) {
 	client.Get("/page").AssertOK().AssertSee(`"stacked":[` + id + `]`)
 }
 
-func TestTheHistoryIsOnlyReadableFromPrivateAddresses(t *testing.T) {
+func TestThePublicInternetCannotReadTheHistory(t *testing.T) {
 	client := newApp(t, enabled)
 	client.Get("/json")
 
 	client.Get("/_debugbar/requests").AssertForbidden()
+}
+
+func TestAPrivateAddressCanReadTheHistory(t *testing.T) {
+	client := newApp(t, enabled)
+	client.Get("/json")
+
 	client.WithIP("10.0.0.7").Get("/_debugbar/requests").AssertOK().AssertJSONPath("0.uri", "/json")
 }
 
@@ -128,6 +142,34 @@ func TestTheHistoryCanBeOpenedToEveryone(t *testing.T) {
 	client.Get("/json")
 
 	client.Get("/_debugbar/requests").AssertOK().AssertJSONPath("0.uri", "/json")
+}
+
+func TestClosingTheStorageHidesTheListFromAPrivateAddress(t *testing.T) {
+	client := newApp(t, enabledWith(map[string]string{"DEBUGBAR_OPEN_STORAGE": "false"}))
+	client.Get("/json")
+
+	client.WithIP("10.0.0.7").Get("/_debugbar/requests").AssertForbidden()
+}
+
+func TestClosingTheStorageStillGivesOneRecordToAPrivateAddress(t *testing.T) {
+	client := newApp(t, enabledWith(map[string]string{"DEBUGBAR_OPEN_STORAGE": "false"}))
+	rec := recordOf(t, client, client.Get("/json"))
+
+	client.WithIP("10.0.0.7").Get("/_debugbar/requests/"+strconv.FormatUint(rec.ID, 10)).AssertOK().AssertJSONPath("uri", "/json")
+}
+
+func TestClosingTheStorageKeepsOneRecordFromThePublicInternet(t *testing.T) {
+	client := newApp(t, enabledWith(map[string]string{"DEBUGBAR_OPEN_STORAGE": "false"}))
+	rec := recordOf(t, client, client.Get("/json"))
+
+	client.Get("/_debugbar/requests/" + strconv.FormatUint(rec.ID, 10)).AssertForbidden()
+}
+
+func TestOpeningTheStorageGivesOneRecordToThePublicInternet(t *testing.T) {
+	client := newApp(t, enabledWith(map[string]string{"DEBUGBAR_OPEN_STORAGE": "true"}))
+	rec := recordOf(t, client, client.Get("/json"))
+
+	client.Get("/_debugbar/requests/"+strconv.FormatUint(rec.ID, 10)).AssertOK().AssertJSONPath("uri", "/json")
 }
 
 func TestClearingTheHistoryDeletesEveryRecord(t *testing.T) {
@@ -149,16 +191,23 @@ func TestTheHistoryFiltersByURIPattern(t *testing.T) {
 		AssertJSONCount("", 1)
 }
 
-func TestADisabledCollectorLeavesItsTabEmpty(t *testing.T) {
-	client := newApp(t, enabledWith(map[string]string{"DEBUGBAR_DISABLED_COLLECTORS": "queries,cache"}))
+func TestADisabledQueriesCollectorListsNoQueriesAndCountsThemAsExcluded(t *testing.T) {
+	client := newApp(t, enabledWith(map[string]string{"DEBUGBAR_DISABLED_COLLECTORS": "queries"}))
 
 	rec := recordOf(t, client, client.Get("/work").AssertOK())
 
 	if len(rec.Queries) != 0 || rec.QueriesExcluded < 2 {
 		t.Fatalf("got %d queries and %d excluded, want none listed", len(rec.Queries), rec.QueriesExcluded)
 	}
-	if slices.ContainsFunc(rec.Activity, func(a debugbar.Activity) bool { return a.Kind == debugbar.ActivityCache }) {
-		t.Fatalf("got %+v, want no cache activity", rec.Activity)
+}
+
+func TestADisabledCacheCollectorLeavesNoCacheActivity(t *testing.T) {
+	client := newApp(t, enabledWith(map[string]string{"DEBUGBAR_DISABLED_COLLECTORS": "cache"}))
+
+	rec := recordOf(t, client, client.Get("/work").AssertOK())
+
+	if got := activitiesOf(rec, debugbar.ActivityCache); len(got) != 0 {
+		t.Fatalf("got %+v, want no cache activity", got)
 	}
 }
 
@@ -168,13 +217,15 @@ func TestExceptPathsAreNeverRecorded(t *testing.T) {
 	client.Get("/json").AssertOK().AssertHeaderMissing("X-Debugbar-Id")
 }
 
+var serverTiming = regexp.MustCompile(`^app;dur=\d+\.\d{2}, db;dur=\d+\.\d{2}$`)
+
 func TestServerTimingSplitsAppAndDatabaseTime(t *testing.T) {
 	client := newApp(t, enabledWith(map[string]string{"DEBUGBAR_SERVER_TIMING": "true"}))
 
 	res := client.Get("/work").AssertOK()
 
-	if timing := res.Header.Get("Server-Timing"); len(timing) < 20 || timing[:8] != "app;dur=" {
-		t.Fatalf("got Server-Timing %q", timing)
+	if timing := res.Header.Get("Server-Timing"); !serverTiming.MatchString(timing) {
+		t.Fatalf("got Server-Timing %q, want app and db durations", timing)
 	}
 }
 
@@ -202,60 +253,63 @@ func TestAStreamedResponseIsRecordedWithItsFullDuration(t *testing.T) {
 	}
 }
 
-func TestARenderedViewIsRecordedWithItsMaskedDataAndTheRouteName(t *testing.T) {
+func TestARouteNameIsRecorded(t *testing.T) {
 	client := newApp(t, enabled)
 
-	rec := recordOf(t, client, client.Get("/dashboard").AssertOK().AssertSee("Hi Taylor"))
+	rec := recordOf(t, client, client.Get("/dashboard").AssertOK())
 
 	if rec.RouteName == nil || *rec.RouteName != "dashboard" {
 		t.Fatalf("got route name %v, want dashboard", rec.RouteName)
 	}
-	i := slices.IndexFunc(rec.Activity, func(a debugbar.Activity) bool { return a.Kind == debugbar.ActivityViews })
-	if i < 0 {
+}
+
+func TestARenderedViewIsRecordedWithItsMaskedData(t *testing.T) {
+	client := newApp(t, enabled)
+
+	rec := recordOf(t, client, client.Get("/dashboard").AssertOK().AssertSee("Hi Taylor"))
+
+	views := activitiesOf(rec, debugbar.ActivityViews)
+	if len(views) != 1 {
 		t.Fatalf("got %+v, want the dashboard view", rec.Activity)
 	}
-	view := rec.Activity[i]
-	data, _ := view.Value.(map[string]any)
-	if view.Message != "dashboard" || view.Fields.Value("params") != "2" || data["user"] != "Taylor" || data["password"] != "••••••" {
-		t.Fatalf("got %+v, want the view with 2 params and the password masked", view)
+	data, _ := views[0].Value.(map[string]any)
+	if views[0].Message != "dashboard" || views[0].Fields.Value("params") != "2" || data["user"] != "Taylor" || data["password"] != "••••••" {
+		t.Fatalf("got %+v, want the view with 2 params and the password masked", views[0])
 	}
 }
 
-func TestAProcessedJobIsRecordedAsAJobWithItsNameAndDetails(t *testing.T) {
+func TestAProcessedJobIsRecordedAsAJobNamedAfterItsClass(t *testing.T) {
 	client := newApp(t, enabled)
-	processed := queue.JobProcessed{
-		Job:      queue.JobInfo{ID: "7", Name: `App\Jobs\Ship`, Connection: "redis", Queue: "high", Attempt: 2},
-		Outcome:  queue.Failed,
-		Duration: 40 * time.Millisecond,
-	}
 
-	err := event.Dispatch(client.Context(), processed)
-	got := onlyRecord(t, client)
+	err := event.Dispatch(client.Context(), failedShipJob)
 
 	if err != nil {
 		t.Fatal(err)
 	}
+	got := onlyRecord(t, client)
 	if got.Kind != debugbar.KindJob || got.Method != "JOB" || got.URI != `App\Jobs\Ship` || got.Status != 1 {
 		t.Errorf("got %s %s %s %d, want a failed job record named App\\Jobs\\Ship", got.Kind, got.Method, got.URI, got.Status)
 	}
+}
+
+func TestAProcessedJobRecordsItsConnectionQueueAttemptAndOutcome(t *testing.T) {
+	client := newApp(t, enabled)
+
+	err := event.Dispatch(client.Context(), failedShipJob)
+
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := debugbar.Pairs{{"id", "7"}, {"connection", "redis"}, {"queue", "high"}, {"attempt", "2"}, {"outcome", "failed"}}
-	if !slices.Equal(got.Details, want) {
-		t.Errorf("got details %v, want %v", got.Details, want)
+	if got := onlyRecord(t, client).Details; !slices.Equal(got, want) {
+		t.Errorf("got details %v, want %v", got, want)
 	}
 }
 
-func onlyRecord(t testing.TB, client *laraveltest.Client) debugbar.Record {
-	t.Helper()
-
-	local := client.WithIP("127.0.0.1")
-	listed := local.Get("/_debugbar/requests").AssertOK().JSON[[]struct {
-		ID uint64 `json:"id"`
-	}]()
-	if len(listed) != 1 {
-		t.Fatalf("got %d records, want 1", len(listed))
-	}
-
-	return local.Get("/_debugbar/requests/" + strconv.FormatUint(listed[0].ID, 10)).AssertOK().JSON[debugbar.Record]()
+var failedShipJob = queue.JobProcessed{
+	Job:      queue.JobInfo{ID: "7", Name: `App\Jobs\Ship`, Connection: "redis", Queue: "high", Attempt: 2},
+	Outcome:  queue.Failed,
+	Duration: 40 * time.Millisecond,
 }
 
 func TestTheSoftLimitMessageIsRecordedOnceWhenExcludedQueriesComeBeforeKeptOnes(t *testing.T) {
@@ -291,15 +345,43 @@ func TestTwoRequestsReadingTheSameRecordDoNotRace(t *testing.T) {
 	client := newApp(t, enabled)
 	client.Get("/page").AssertOK()
 	local := client.WithIP("127.0.0.1")
-	id := strconv.FormatUint(onlyRecord(t, client).ID, 10)
+	path := "/_debugbar/requests/" + strconv.FormatUint(onlyRecord(t, client).ID, 10)
+	before := local.Get(path).AssertOK().JSON[debugbar.Record]()
 
 	var group sync.WaitGroup
 	for range 2 {
 		group.Go(func() {
 			for range 50 {
-				local.Get("/_debugbar/requests/" + id).AssertOK()
+				local.Get(path).AssertOK()
 			}
 		})
 	}
 	group.Wait()
+
+	if after := local.Get(path).AssertOK().JSON[debugbar.Record](); !reflect.DeepEqual(after, before) {
+		t.Fatalf("got %+v, want the stored record unchanged by the reads: %+v", after, before)
+	}
+}
+
+func TestTheExplainEndpointReturnsThePlanOfASQLiteQuery(t *testing.T) {
+	client := newApp(t, enabled)
+	rec := recordOf(t, client, client.Get("/work").AssertOK())
+
+	local(client).Get("/_debugbar/requests/" + strconv.FormatUint(rec.ID, 10) + "/queries/0/explain").AssertOK().
+		AssertJSON(map[string]any{"plan": []any{"SCAN CONSTANT ROW"}})
+}
+
+func TestTheExplainEndpointRefusesAQueryOfARecordWithExplainOff(t *testing.T) {
+	client := newApp(t, enabledWith(map[string]string{"DEBUGBAR_EXPLAIN": "false"}))
+	rec := recordOf(t, client, client.Get("/work").AssertOK())
+
+	local(client).Get("/_debugbar/requests/"+strconv.FormatUint(rec.ID, 10)+"/queries/0/explain").AssertUnprocessable().
+		AssertJSONPath("message", "This query can't be explained.")
+}
+
+func TestTheExplainEndpointDoesNotFindAnUnknownQuery(t *testing.T) {
+	client := newApp(t, enabled)
+	rec := recordOf(t, client, client.Get("/work").AssertOK())
+
+	local(client).Get("/_debugbar/requests/" + strconv.FormatUint(rec.ID, 10) + "/queries/9/explain").AssertNotFound()
 }
