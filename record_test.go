@@ -264,7 +264,7 @@ func TestARouteNameIsRecorded(t *testing.T) {
 }
 
 func TestARenderedViewIsRecordedWithItsMaskedData(t *testing.T) {
-	client := newApp(t, enabled)
+	client := newApp(t, enabled, hideSecrets)
 
 	rec := recordOf(t, client, client.Get("/dashboard").AssertOK().AssertSee("Hi Taylor"))
 

@@ -71,7 +71,7 @@ The Issue column links the issue that tracks the missing part.
 | Middleware list | done | | |
 | Handler file and line | blocked | the framework gives the handler's name only | [#11](https://github.com/eznix86/laravel-go-debugbar/issues/11) |
 | View rendered with `web.View`, its file | done | `r.RenderedView()`; on the timeline the page view has a duration. Views rendered to a string with `view.Render` are listed with their name and call site but no duration, and the name is read from the source, so a built app without its source (such as `-trimpath`) or a name held in a variable shows `view.Render` | |
-| View data and its parameter count | done | masked, up to 64 KB | |
+| View data and its parameter count | done | up to 64 KB; masked with `DEBUGBAR_HIDE_SECRETS` | |
 | Inertia root view | partial | shown as `app` when `resources/views/app.html` exists | |
 | Inertia component, props, page file | done | | |
 
@@ -79,7 +79,7 @@ The Issue column links the issue that tracks the missing part.
 
 | Feature | Status | Note | Issue |
 | --- | --- | --- | --- |
-| Headers, cookies, body, masked | done | | |
+| Headers, cookies, body | done | masked with `DEBUGBAR_HIDE_SECRETS` | |
 | Session data | done | `DEBUGBAR_COLLECT_SESSION` | |
 | Signed-in user | partial | the user ID from the session, or guest | |
 | Guard name | blocked | | [#8](https://github.com/eznix86/laravel-go-debugbar/issues/8) |

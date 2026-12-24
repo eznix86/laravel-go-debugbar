@@ -192,7 +192,7 @@ func (d *Debugbar) cookies(cookies []*http.Cookie) Pairs {
 			continue
 		}
 		value := cookie.Value
-		if strings.HasSuffix(cookie.Name, "_session") || strings.EqualFold(cookie.Name, "xsrf-token") || d.cfg.masks(cookie.Name) {
+		if d.cfg.masksCookie(cookie.Name) {
 			value = mask
 		}
 		pairs = append(pairs, [2]string{cookie.Name, value})
@@ -228,17 +228,7 @@ func (d *Debugbar) body(r *web.Request) any {
 		value = fields
 	}
 
-	return maskWhere(value, d.isBodySecret)
-}
-
-func (d *Debugbar) isBodySecret(key string) bool {
-	return slices.ContainsFunc(maskedFields, func(field string) bool { return strings.EqualFold(field, key) }) || d.cfg.masks(key)
-}
-
-func (d *Debugbar) isSessionSecret(key string) bool {
-	lower := strings.ToLower(key)
-
-	return d.cfg.masks(key) || slices.ContainsFunc(sessionSecretNames, func(secret string) bool { return strings.Contains(lower, secret) })
+	return maskWhere(value, d.cfg.masksField)
 }
 
 func maskWhere(value any, secret func(key string) bool) any {
@@ -287,7 +277,7 @@ func (d *Debugbar) session(r *web.Request, stored *Record) {
 	}
 	s := r.Session()
 	if d.cfg.CollectSession {
-		stored.Session = maskMap(s.All(), d.isSessionSecret)
+		stored.Session = maskMap(s.All(), d.cfg.masksSessionKey)
 	}
 	if d.cfg.CollectUser {
 		if id := s.Get(session.UserIDKey); id != nil && id != "" {
@@ -331,7 +321,7 @@ func (d *Debugbar) views(r *web.Request, rec *recorder, inertiaPage bool) {
 	rec.addActivity(activity)
 }
 
-// viewData returns the data a view received, masked, and how many parameters
+// viewData returns the data a view received and how many parameters
 // it holds: the keys of a map or struct, the items of a list, or 1.
 func (d *Debugbar) viewData(data any) (any, int) {
 	if data == nil {
@@ -345,7 +335,7 @@ func (d *Debugbar) viewData(data any) (any, int) {
 	if json.Unmarshal(encoded, &value) != nil {
 		return nil, 0
 	}
-	value = maskWhere(value, d.isBodySecret)
+	value = maskWhere(value, d.cfg.masksField)
 	switch value := value.(type) {
 	case map[string]any:
 		return value, len(value)
