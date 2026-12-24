@@ -1,6 +1,9 @@
 package debugbar
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestPlaceholdersAreCountedOutsideQuotedText(t *testing.T) {
 	cases := map[string]struct {
@@ -57,5 +60,13 @@ func TestOnlyASelectStatementIsASelect(t *testing.T) {
 				t.Errorf("isSelect(%q) = %t, want %t", sql, got, want)
 			}
 		})
+	}
+}
+
+func TestAMySQLPlanDoesNotEndWithAnEmptyLine(t *testing.T) {
+	got := treeLines("-> Filter: (id = 1)\n    -> Table scan on users\n")
+
+	if want := []string{"-> Filter: (id = 1)", "    -> Table scan on users"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
