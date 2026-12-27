@@ -2,6 +2,7 @@ package debugbar
 
 import (
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -136,6 +137,31 @@ func (c Config) masks(name string) bool {
 
 func (c Config) masksField(name string) bool {
 	return c.masks(name) || c.HideSecrets && namedIn(maskedFields, name)
+}
+
+func (c Config) maskQuery(link string) string {
+	rest, fragment, hasFragment := strings.Cut(link, "#")
+	path, query, found := strings.Cut(rest, "?")
+	if !found {
+		return link
+	}
+	parameters := strings.Split(query, "&")
+	for i, parameter := range parameters {
+		name, _, valued := strings.Cut(parameter, "=")
+		decoded, err := url.QueryUnescape(name)
+		if err != nil {
+			decoded = name
+		}
+		if valued && c.masksField(decoded) {
+			parameters[i] = name + "=" + mask
+		}
+	}
+	masked := path + "?" + strings.Join(parameters, "&")
+	if hasFragment {
+		masked += "#" + fragment
+	}
+
+	return masked
 }
 
 func (c Config) masksSessionKey(name string) bool {

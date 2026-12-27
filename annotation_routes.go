@@ -68,6 +68,7 @@ func (d *Debugbar) annotationCreate(r *web.Request) *web.Response {
 	if annotation.Component != nil {
 		annotation.Component.File = d.relativeFile(annotation.Component.File)
 	}
+	annotation.URL = d.cfg.maskQuery(annotation.URL)
 	d.fillFromRecord(r, &annotation)
 	if err := store.SaveAnnotation(r, &annotation); err != nil {
 		return web.Fail(err)
