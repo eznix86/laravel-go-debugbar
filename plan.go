@@ -94,7 +94,7 @@ func mysqlPlan(ctx context.Context, pool *sql.DB, dialect, query string, paramet
 	for i := range samples {
 		samples[i] = "1"
 	}
-	rows, err := run(ctx, pool, explain+query, samples...)
+	columns, rows, err := table(pool.QueryContext(ctx, explain+query, samples...))
 	if err != nil {
 		return nil, err
 	}
@@ -107,10 +107,21 @@ func mysqlPlan(ctx context.Context, pool *sql.DB, dialect, query string, paramet
 			lines = append(lines, treeLines(fmt.Sprint(row[0]))...)
 			continue
 		}
-		lines = append(lines, fmt.Sprint(row...))
+		lines = append(lines, describedRow(columns, row))
 	}
 
 	return lines, nil
+}
+
+func describedRow(columns []string, row []any) string {
+	var fields []string
+	for i, value := range row {
+		if value != nil {
+			fields = append(fields, fmt.Sprintf("%s: %v", columns[i], value))
+		}
+	}
+
+	return strings.Join(fields, ", ")
 }
 
 func treeLines(tree string) []string {
@@ -146,18 +157,26 @@ type queryResult struct {
 }
 
 func result(ctx context.Context, query string) (queryResult, error) {
-	rows, err := db.From(ctx).Pool().QueryContext(ctx, "select * from ("+query+") as debugbar_result limit 100")
+	columns, values, err := table(db.From(ctx).Pool().QueryContext(ctx, "select * from ("+query+") as debugbar_result limit 100"))
 	if err != nil {
 		return queryResult{}, err
+	}
+
+	return queryResult{Columns: columns, Rows: orEmpty(values)}, nil
+}
+
+func table(rows *sql.Rows, err error) ([]string, [][]any, error) {
+	if err != nil {
+		return nil, nil, err
 	}
 	columns, err := rows.Columns()
 	if err != nil {
 		rows.Close()
-		return queryResult{}, err
+		return nil, nil, err
 	}
 	values, err := scan(rows, nil)
 
-	return queryResult{Columns: columns, Rows: orEmpty(values)}, err
+	return columns, values, err
 }
 
 func run(ctx context.Context, pool *sql.DB, query string, args ...any) ([][]any, error) {

@@ -70,3 +70,11 @@ func TestAMySQLPlanDoesNotEndWithAnEmptyLine(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestAMariaDBPlanRowNamesItsColumnsAndSkipsTheEmptyOnes(t *testing.T) {
+	got := describedRow([]string{"id", "table", "key", "rows"}, []any{int64(1), "users", nil, int64(3)})
+
+	if want := "id: 1, table: users, rows: 3"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
