@@ -83,3 +83,39 @@ func TestTwoFactorSecretsAreMaskedWhenSecretsAreHidden(t *testing.T) {
 		t.Fatalf("got body %v and session %v, want the two-factor code and state masked", rec.RequestBody, rec.Session)
 	}
 }
+
+func twoFactorPage() map[string]any {
+	return map[string]any{
+		"user":             "Taylor",
+		"setup":            map[string]any{"qrCode": "<svg>", "key": "JBSWY3DP"},
+		"recoveryCodes":    []any{"aaaa-bbbb"},
+		"plain_text_token": "1|abc",
+	}
+}
+
+func twoFactorRecord(t testing.TB, with ...laraveltest.Option) (props, viewData any) {
+	t.Helper()
+	client := newApp(t, append([]laraveltest.Option{enabled}, with...)...)
+
+	props = recordOf(t, client, client.Get("/two-factor").AssertOK()).InertiaProps
+	view := recordOf(t, client, client.Get("/two-factor-view").AssertOK())
+
+	return props, activitiesOf(view, debugbar.ActivityViews)[0].Value
+}
+
+func TestInertiaPropsAndViewDataAreShownInFullByDefault(t *testing.T) {
+	props, viewData := twoFactorRecord(t)
+
+	if want := any(twoFactorPage()); !reflect.DeepEqual(props, want) || !reflect.DeepEqual(viewData, want) {
+		t.Fatalf("got props %v and view data %v, want both in full", props, viewData)
+	}
+}
+
+func TestTwoFactorPagesAreMaskedInPropsAndViewDataWhenSecretsAreHidden(t *testing.T) {
+	props, viewData := twoFactorRecord(t, hideSecrets)
+
+	want := any(map[string]any{"user": "Taylor", "setup": maskedText, "recoveryCodes": maskedText, "plain_text_token": maskedText})
+	if !reflect.DeepEqual(props, want) || !reflect.DeepEqual(viewData, want) {
+		t.Fatalf("got props %v and view data %v, want only the secrets masked", props, viewData)
+	}
+}
