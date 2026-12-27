@@ -18,6 +18,7 @@ type recorder struct {
 
 	mu        sync.Mutex
 	collected collected
+	taken     bool
 	entered   time.Time
 	left      time.Time
 	renders   []renderNote
@@ -67,12 +68,16 @@ func (r *recorder) since(at time.Time) float64 {
 func (r *recorder) collect(add func(c *collected)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	add(&r.collected)
+	if !r.taken {
+		add(&r.collected)
+	}
 }
 
 func (r *recorder) take() collected {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.taken = true
+	r.active.Store(false)
 	taken := r.collected
 	r.collected = collected{}
 
