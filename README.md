@@ -23,7 +23,7 @@ You need Laravel for Go v0.7.0 or later.
 1. Add the module:
 
    ```shell
-   go get github.com/eznix86/laravel-go-debugbar@v0.7.0
+   go get github.com/eznix86/laravel-go-debugbar@v0.7.1
    ```
 
 2. List the package in `bootstrap/app.go`:

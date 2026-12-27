@@ -480,6 +480,7 @@ func environment(r *web.Request) map[string]any {
 		"environment":     string(cfg.App.Env),
 		"debug":           cfg.App.Debug,
 		"url":             cfg.App.URL,
+		"locale":          cfg.App.Locale,
 	}
 }
 
