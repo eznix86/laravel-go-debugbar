@@ -31,7 +31,7 @@ const (
 	bodyLimit   = 64 * 1024
 )
 
-var maskedFields = []string{"password", "password_confirmation", "token", "_token", "secret", "api_key"}
+var maskedFields = []string{"password", "password_confirmation", "token", "_token", "secret", "api_key", "code"}
 
 // CollectRequests records each request and adds the bar to HTML pages.
 type CollectRequests struct {
@@ -288,7 +288,7 @@ func (d *Debugbar) session(r *web.Request, stored *Record) {
 	}
 }
 
-var sessionSecretNames = []string{"password", "token", "secret", "api_key", "credentials"}
+var sessionSecretNames = []string{"password", "token", "secret", "api_key", "credentials", "two_factor"}
 
 // views records the view the request rendered. Inertia renders its root view
 // itself, so an Inertia page records the default root view, app.

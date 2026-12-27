@@ -18,12 +18,12 @@ Prefer to do it yourself? Follow the next section. Using Laravel for Rust? See [
 
 ## Install
 
-You need Laravel for Go v0.5.0 or later.
+You need Laravel for Go v0.6.0 or later.
 
 1. Add the module:
 
    ```shell
-   go get github.com/eznix86/laravel-go-debugbar@v0.5.7
+   go get github.com/eznix86/laravel-go-debugbar@v0.6.0
    ```
 
 2. List the package in `bootstrap/app.go`:
@@ -135,7 +135,7 @@ The defaults work for most apps. These are the ones people change first, in `.en
 | `DEBUGBAR_EDITOR` | `vscode` | The editor that file links open. |
 | `DEBUGBAR_SLOW_QUERY_MS` | `100` | Queries at or above this time are marked slow. |
 | `DEBUGBAR_EXCEPT` | empty | Paths that are never recorded, separated by commas. |
-| `DEBUGBAR_HIDE_SECRETS` | `false` | Masks passwords, tokens and cookies. The bar shows them by default. |
+| `DEBUGBAR_HIDE_SECRETS` | `false` | Masks passwords, tokens, two-factor codes and cookies. The bar shows them by default. |
 
 [docs/settings.md](docs/settings.md) lists every setting, the storages, and how to protect the bar's endpoints.
 

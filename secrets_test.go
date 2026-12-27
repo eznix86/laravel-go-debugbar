@@ -70,3 +70,16 @@ func TestViewDataIsShownInFullByDefault(t *testing.T) {
 		t.Fatalf("got %v, want the password in full", data)
 	}
 }
+
+func TestTwoFactorSecretsAreMaskedWhenSecretsAreHidden(t *testing.T) {
+	client := newApp(t, enabled, hideSecrets)
+	client.WithSession(map[string]any{"auth.two_factor_setup": "payload", "auth.two_factor_challenge": "pending"})
+
+	rec := recordOf(t, client, client.PostJSON("/signup", map[string]any{"code": "123456"}))
+
+	wantBody := map[string]any{"code": maskedText}
+	wantAuth := map[string]any{"two_factor_setup": maskedText, "two_factor_challenge": maskedText}
+	if !reflect.DeepEqual(rec.RequestBody, wantBody) || !reflect.DeepEqual(rec.Session["auth"], wantAuth) {
+		t.Fatalf("got body %v and session %v, want the two-factor code and state masked", rec.RequestBody, rec.Session)
+	}
+}
