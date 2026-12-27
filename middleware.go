@@ -35,7 +35,10 @@ var maskedFields = []string{
 	"password", "password_confirmation", "token", "_token", "secret", "api_key",
 	"code", "two_factor", "setup", "qrCode", "qr_code", "recoveryCodes", "recovery_codes",
 	"plainTextToken", "plain_text_token",
+	"current_password", "otpauth_url", "otpauthUrl", "qr_code_svg", "qrCodeSvg", "setup_key", "setupKey",
 }
+
+var urlHeaders = []string{"referer", "location", "x-inertia-location", "x-inertia-redirect"}
 
 // CollectRequests records each request and adds the bar to HTML pages.
 type CollectRequests struct {
@@ -71,7 +74,7 @@ func (m CollectRequests) Handle(r *web.Request, next web.Next) *web.Response {
 }
 
 func (d *Debugbar) requestRecord(r *web.Request) *Record {
-	stored := newRecord(d.history.nextID(), KindRequest, r.Method, r.URL.RequestURI())
+	stored := newRecord(d.history.nextID(), KindRequest, r.Method, d.cfg.maskQuery(r.URL.RequestURI()))
 	stored.IP = ptr(r.IP())
 	stored.RequestHeaders = d.headers(r.Header)
 	stored.Cookies = d.cookies(r.Cookies())
@@ -179,8 +182,11 @@ func (d *Debugbar) headers(header http.Header) Pairs {
 	slices.Sort(names)
 	for _, name := range names {
 		for _, value := range header[name] {
-			if d.cfg.masks(name) {
+			switch {
+			case d.cfg.masks(name):
 				value = mask
+			case namedIn(urlHeaders, name):
+				value = d.cfg.maskQuery(value)
 			}
 			pairs = append(pairs, [2]string{strings.ToLower(name), value})
 		}
@@ -282,6 +288,7 @@ func (d *Debugbar) session(r *web.Request, stored *Record) {
 	s := r.Session()
 	if d.cfg.CollectSession {
 		stored.Session = maskMap(s.All(), d.cfg.masksSessionKey)
+		d.maskIntendedURL(stored.Session)
 	}
 	if d.cfg.CollectUser {
 		if id := s.Get(session.UserIDKey); id != nil && id != "" {
@@ -289,6 +296,13 @@ func (d *Debugbar) session(r *web.Request, stored *Record) {
 		} else {
 			stored.User = map[string]any{"guest": true}
 		}
+	}
+}
+
+func (d *Debugbar) maskIntendedURL(session map[string]any) {
+	url, _ := session["url"].(map[string]any)
+	if intended, ok := url["intended"].(string); ok {
+		url["intended"] = d.cfg.maskQuery(intended)
 	}
 }
 

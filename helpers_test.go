@@ -66,6 +66,10 @@ func hostRoutes(route *routing.Router, logger func() *slog.Logger) {
 	route.Get("/page", func(r *web.Request) *web.Response {
 		return web.HTML(page)
 	})
+	route.Get("/links", func(r *web.Request) *web.Response {
+		r.Session().Put("url.intended", r.FullURL())
+		return web.Redirect("/next?"+r.URL.RawQuery+"#done").WithHeader("X-Inertia-Location", "http://localhost/next?"+r.URL.RawQuery)
+	})
 	route.Get("/json", func(r *web.Request) *web.Response {
 		return web.JSON(map[string]bool{"ok": true})
 	})
