@@ -30,7 +30,7 @@ Set these in `.env`. [Back to the README](../README.md)
 | `DEBUGBAR_COLLECT_CONFIG` | `true` | Lets the bar show the configuration, with secrets masked. |
 | `DEBUGBAR_LOG_TAIL` | `true` | Lets the bar show the end of the newest daily log file. |
 | `DEBUGBAR_LOG_TAIL_LINES` | `124` | How many log lines it shows. |
-| `DEBUGBAR_HIDE_SECRETS` | `false` | Masks passwords, tokens, session cookies and the authorization, cookie and CSRF headers. By default, the bar shows them. API keys in AI calls and secrets in the configuration are always masked. |
+| `DEBUGBAR_HIDE_SECRETS` | `false` | Masks passwords, tokens, two-factor codes (every field named `code`), session cookies and the authorization, cookie and CSRF headers. By default, the bar shows them. API keys in AI calls and secrets in the configuration are always masked. |
 | `DEBUGBAR_MASKED` | empty | Header, cookie, body, session and view data names that are always masked, separated by commas. |
 | `DEBUGBAR_VIEW_EXCLUDE` | empty | View names to leave out, by prefix. |
 

@@ -1,6 +1,6 @@
 # Features
 
-Checked against Laravel for Go v0.2.0.
+Checked against Laravel for Go v0.6.0.
 
 Status:
 
