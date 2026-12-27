@@ -116,6 +116,10 @@ func contentRoutes(route *routing.Router, _ *config.Config) {
 	handle("/boss", func() ai.Pending[string] {
 		return recorded("boss", ai.AgentTool("helper", "Ask a helper.", ai.Agent("helper").Use(debugbar.AI())))
 	})
+	handle("/gated", func() ai.Pending[string] {
+		helper := ai.Agent("helper").Instructions("orders").Tools(fetchOrder.NeedsApproval()).Use(debugbar.AI())
+		return recorded("boss", ai.AgentTool("helper", "Ask a helper.", helper))
+	})
 	handle("/plain", func() ai.Pending[string] {
 		return ai.Agent("orders").Instructions("orders").Tools(fetchOrder).Prompt(orderQuestion)
 	})
@@ -248,6 +252,23 @@ func TestAModelCallRecordsItsReasoningToolCallsAndAnswer(t *testing.T) {
 	}
 	if !slices.Equal(labels(models[1].Output), []string{"Answer"}) || valueOf(t, models[1].Output, "Answer") != orderAnswer {
 		t.Fatalf("got %+v", models[1].Output)
+	}
+}
+
+func TestASubAgentPausedForApprovalEndsItsToolCallWithoutAResult(t *testing.T) {
+	spans := aiOf(t, newContentApp(t), "/gated").AI
+
+	tools := ofKind(spans, debugbar.AITool)
+	if len(tools) != 1 || tools[0].DurationMS == nil || tools[0].Error != nil || tools[0].Content == nil {
+		t.Fatalf("got %+v, want one ended sub-agent call", spans)
+	}
+	if got := labels(tools[0].Content.Output); len(got) != 0 {
+		t.Fatalf("got output %v, want none", got)
+	}
+	for _, run := range ofKind(spans, debugbar.AIAgent) {
+		if !slices.Equal(run.Approvals, []string{"fetch_order"}) {
+			t.Errorf("%s lists approvals %v", run.Name, run.Approvals)
+		}
 	}
 }
 

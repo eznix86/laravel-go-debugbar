@@ -18,12 +18,12 @@ Prefer to do it yourself? Follow the next section. Using Laravel for Rust? See [
 
 ## Install
 
-You need Laravel for Go v0.6.0 or later.
+You need Laravel for Go v0.7.0 or later.
 
 1. Add the module:
 
    ```shell
-   go get github.com/eznix86/laravel-go-debugbar@v0.6.1
+   go get github.com/eznix86/laravel-go-debugbar@v0.7.0
    ```
 
 2. List the package in `bootstrap/app.go`:

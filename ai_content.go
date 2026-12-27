@@ -125,7 +125,7 @@ func recordTool(ctx context.Context, call ai.ToolCall, next ai.NextTool) (ai.Too
 	result, err := next(ctx, call)
 
 	output := []AIEntry{}
-	if err == nil {
+	if err == nil && result.Output != nil {
 		output = append(output, AIEntry{Label: "Result", Value: clean.raw(result.Output)})
 	}
 	rec.collect(func(c *collected) {

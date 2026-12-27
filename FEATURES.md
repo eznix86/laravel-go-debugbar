@@ -1,6 +1,6 @@
 # Features
 
-Checked against Laravel for Go v0.6.0.
+Checked against Laravel for Go v0.7.0.
 
 Status:
 
@@ -59,7 +59,7 @@ The Issue column links the issue that tracks the missing part.
 | Agent runs, model calls and tool calls on the timeline, with tokens | done | nested by who called whom | |
 | AI tab: totals, then each run with its steps and tools | done | shown only when the request used AI | |
 | Embeddings, classification, images, audio, transcription | done | one row each, with counts, sizes and cache hits | |
-| Prompts, answers, tool arguments and tool results | wontfix | never stored | |
+| Prompts, answers, tool arguments and tool results | done | stored only for agents that use `debugbar.AI()`; API keys are masked, attachments show their type only, and a text over 10,000 characters is cut | |
 | AI runs inside queued jobs | blocked | nothing inside a job is collected yet | |
 
 ## Route, views, Inertia
@@ -119,7 +119,7 @@ The Issue column links the issue that tracks the missing part.
 | Feature | Status | Note | Issue |
 | --- | --- | --- | --- |
 | Framework and Go version, app, environment, debug, URL | done | | |
-| Locale | blocked | the config has no locale | [#9](https://github.com/eznix86/laravel-go-debugbar/issues/9) |
+| Locale | partial | the Config tab shows the app locale and fallback locale, not the locale of the request | [#9](https://github.com/eznix86/laravel-go-debugbar/issues/9) |
 | Config values, masked | done | `DEBUGBAR_COLLECT_CONFIG` | |
 | Log file tail | done | `DEBUGBAR_LOG_TAIL`, the newest `storage/logs/laravel*.log` | |
 | Peak memory | partial | the process's peak: Go has one heap for every request | [#22](https://github.com/eznix86/laravel-go-debugbar/issues/22) |
