@@ -6,7 +6,7 @@ These instructions are for a coding agent that works in the developer's app. It 
 
 ## Install it
 
-1. Check that `go.mod` requires `go.laravel.com` v0.6.0 or later. If it is older, stop and tell the developer.
+1. Check that `go.mod` requires `go.laravel.com` v0.7.0 or later. If it is older, stop and tell the developer.
 2. Run `go get github.com/eznix86/laravel-go-debugbar@latest`.
 3. In `bootstrap/app.go`, import the package and add it to `Packages` in `laravel.Options`. Keep the packages that are already there:
 

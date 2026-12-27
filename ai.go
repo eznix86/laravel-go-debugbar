@@ -259,7 +259,7 @@ func runStarted(ctx context.Context, r *recorder, t *aiTrace, e ai.Prompting) {
 	}, parent)
 }
 
-func runFinished(_ context.Context, _ *recorder, t *aiTrace, e ai.Prompted) {
+func runFinished(_ context.Context, r *recorder, t *aiTrace, e ai.Prompted) {
 	index := t.run(e.InvocationID)
 	if index < 0 {
 		return
@@ -269,6 +269,10 @@ func runFinished(_ context.Context, _ *recorder, t *aiTrace, e ai.Prompted) {
 	run.DurationMS = ptr(milliseconds(e.Duration))
 	run.Usage = usageOf(e.Usage)
 	run.FinishReason = optional(words(string(e.StoppedBy)))
+	if e.AwaitingApproval && run.Parent != nil {
+		tool := &t.spans[*run.Parent]
+		tool.DurationMS = ptr(max(r.since(time.Now())-tool.StartMS, 0))
+	}
 }
 
 func runFailed(ctx context.Context, _ *recorder, t *aiTrace, e ai.PromptFailed) {
