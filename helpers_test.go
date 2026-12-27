@@ -135,6 +135,12 @@ func hostRoutes(route *routing.Router, logger func() *slog.Logger) {
 	route.Get("/users", func(r *web.Request) *web.Response {
 		return web.JSON(map[string]any{"component": "Users/Index", "props": map[string]any{}}).WithHeader("X-Inertia", "true")
 	})
+	route.Get("/two-factor", func(r *web.Request) *web.Response {
+		return web.JSON(map[string]any{"component": "Settings/TwoFactor", "props": twoFactorPage()}).WithHeader("X-Inertia", "true")
+	})
+	route.Get("/two-factor-view", func(r *web.Request) *web.Response {
+		return web.View("dashboard", twoFactorPage())
+	})
 	route.Get("/fail", func(r *web.Request) *web.Response {
 		return web.Fail(errors.New("the payment gateway timed out"))
 	})

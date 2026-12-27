@@ -31,7 +31,11 @@ const (
 	bodyLimit   = 64 * 1024
 )
 
-var maskedFields = []string{"password", "password_confirmation", "token", "_token", "secret", "api_key", "code"}
+var maskedFields = []string{
+	"password", "password_confirmation", "token", "_token", "secret", "api_key",
+	"code", "two_factor", "setup", "qrCode", "qr_code", "recoveryCodes", "recovery_codes",
+	"plainTextToken", "plain_text_token",
+}
 
 // CollectRequests records each request and adds the bar to HTML pages.
 type CollectRequests struct {
@@ -92,7 +96,7 @@ func (d *Debugbar) recordResponse(r *web.Request, res *web.Response, rec *record
 		stored.InertiaComponent = optional(fmt.Sprint(page["component"]))
 		stored.InertiaPageFile = d.pageFile(fmt.Sprint(page["component"]))
 		if d.cfg.CollectInertia {
-			stored.InertiaProps = page["props"]
+			stored.InertiaProps = maskWhere(page["props"], d.cfg.masksField)
 		}
 	}
 	d.views(r, rec, page != nil && media == "text/html")
